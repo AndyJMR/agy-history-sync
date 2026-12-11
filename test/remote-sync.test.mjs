@@ -1,0 +1,193 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { createSandboxEnv, seedConversation } from "./helpers/sandbox.mjs";
+import { createAppServer } from "../src/server/index.mjs";
+import { createRemoteController } from "../src/server/routes-remote.mjs";
+import { listConversations } from "../src/core/db.mjs";
+
+async function jsonReq(baseUrl, endpoint, method = "GET", body = null) {
+  const resp = await fetch(`${baseUrl}${endpoint}`, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await resp.json();
+  return { status: resp.status, data };
+}
+
+async function waitForJob(baseUrl, jobId, timeoutMs = 15000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const { data } = await jsonReq(baseUrl, `/api/remote/jobs/${jobId}`);
+    if (data.status === "completed" || data.status === "failed" || data.status === "cancelled") {
+      return data;
+    }
+    await new Promise((r) => setTimeout(r, 80));
+  }
+  throw new Error("等待同步任务超时");
+}
+
+test("远程同步：双端口隔离、无效 Token 拦截、多批次拉取（含大单会话按文件分片）与推送合并", async () => {
+  const hostEnv = createSandboxEnv("agy_rem_host_");
+  const clientEnv = createSandboxEnv("agy_rem_client_");
+
+  // Prepare 3 conversations on host; large1 has two files to trigger per-file chunking
+  seedConversation(hostEnv.paths, {
+    id: "h1",
+    title: "主机普通会话 1",
+    workspaceUris: '["file:///d%3A/HostWork/app"]',
+    projectId: "host-app",
+    convDbContent: "A".repeat(2000),
+  });
+  seedConversation(hostEnv.paths, {
+    id: "h2",
+    title: "主机普通会话 2",
+    workspaceUris: '["file:///d%3A/HostWork/app"]',
+    projectId: "host-app",
+    convDbContent: "B".repeat(2000),
+  });
+  seedConversation(hostEnv.paths, {
+    id: "large1",
+    title: "主机超大单条会话",
+    workspaceUris: '["file:///d%3A/HostWork/app"]',
+    projectId: "host-app",
+    convDbContent: "C".repeat(4000),
+  });
+  fs.writeFileSync(path.join(hostEnv.paths.brainDir, "large1", "big_asset.txt"), "D".repeat(4000), "utf8");
+
+  // Prepare 1 local-only conversation on client (to be pushed to host later)
+  seedConversation(clientEnv.paths, {
+    id: "c_only",
+    title: "客户端独有会话",
+    workspaceUris: '["file:///e%3A/ClientWork/app"]',
+    projectId: "client-app",
+    convDbContent: "E".repeat(2000),
+  });
+
+  const hostApp = await createAppServer({
+    port: 0,
+    overrides: { geminiDir: hostEnv.paths.geminiDir },
+    skipProcessCheck: true,
+    remoteRouterFactory: (ctx) => createRemoteController(ctx),
+  });
+  const clientApp = await createAppServer({
+    port: 0,
+    overrides: { geminiDir: clientEnv.paths.geminiDir },
+    skipProcessCheck: true,
+    remoteRouterFactory: (ctx) => createRemoteController(ctx),
+  });
+
+  try {
+    // 1) Host starts remote sync (isolated remote port)
+    const startRes = await jsonReq(hostApp.url, "/api/remote/host/start", "POST", {
+      ttlMinutes: 30,
+      lanEnabled: false,
+      remotePort: 0,
+    });
+    assert.equal(startRes.status, 200);
+    assert.equal(startRes.data.active, true);
+    assert.ok(startRes.data.token);
+    assert.notEqual(startRes.data.remotePort, hostApp.port); // Dual-port isolation
+
+    const remoteUrl = startRes.data.localUrl;
+    const validToken = startRes.data.token;
+
+    // 2) Invalid token is rejected (401)
+    const badResp = await fetch(`${remoteUrl}/api/remote/peer/manifest`, {
+      headers: { "X-Agy-Token": "wrong-token" },
+    });
+    assert.equal(badResp.status, 401);
+
+    // 3) Isolated remote port never exposes local management APIs (404)
+    const leakResp = await fetch(`${remoteUrl}/api/conversations`, {
+      headers: { "X-Agy-Token": validToken },
+    });
+    assert.equal(leakResp.status, 404);
+
+    // 4) Client connects to host and gets diff + automatic workspace recommendations
+    const connRes = await jsonReq(clientApp.url, "/api/remote/client/connect", "POST", {
+      url: remoteUrl,
+      token: validToken,
+    });
+    assert.equal(connRes.status, 200);
+    assert.equal(connRes.data.diff.summary.onlySourceCount, 3);
+    assert.equal(connRes.data.diff.summary.onlyLocalCount, 1);
+
+    const appMapping = connRes.data.pullWorkspaceMappings.find((m) => m.folderName === "app");
+    assert.equal(appMapping.matchType, "recommended");
+    assert.equal(appMapping.recommendedTarget.project_id, "client-app");
+
+    // 5) Batched pull (use tiny thresholds to force multiple batches + per-file chunking for large1)
+    const pullStart = await jsonReq(clientApp.url, "/api/remote/client/sync", "POST", {
+      url: remoteUrl,
+      token: validToken,
+      direction: "pull",
+      selectedNewIds: ["h1", "h2", "large1"],
+      selectedUpdateIds: [],
+      remoteConversations: connRes.data.remote.conversations,
+      workspaceRemap: {
+        [appMapping.sourceKey]: {
+          workspace_uris: appMapping.recommendedTarget.workspace_uris,
+          project_id: appMapping.recommendedTarget.project_id,
+        },
+      },
+      maxBatchBytes: 2500, // Force multiple batches
+      largeConvThreshold: 6000, // Force per-file chunking for large1
+    });
+    assert.equal(pullStart.status, 202);
+    const pullJob = await waitForJob(clientApp.url, pullStart.data.jobId);
+    assert.equal(pullJob.status, "completed", pullJob.error);
+    assert.ok(pullJob.completedBatches >= 4, `期望多批次传输，实际 ${pullJob.completedBatches}`);
+
+    // Verify client received all 3 conversations (total 4) and large1's large file was reassembled intact
+    const clientList = listConversations(clientEnv.paths);
+    assert.equal(clientList.total, 4);
+    assert.equal(
+      fs.readFileSync(path.join(clientEnv.paths.brainDir, "large1", "big_asset.txt"), "utf8"),
+      "D".repeat(4000)
+    );
+    const pulledH1 = clientList.items.find((i) => i.conversation_id === "h1");
+    assert.equal(pulledH1.project_id, "client-app");
+
+    // 6) Client pushes c_only to host
+    const pushStart = await jsonReq(clientApp.url, "/api/remote/client/sync", "POST", {
+      url: remoteUrl,
+      token: validToken,
+      direction: "push",
+      selectedNewIds: ["c_only"],
+      selectedUpdateIds: [],
+      maxBatchBytes: 2500,
+    });
+    assert.equal(pushStart.status, 202);
+    const pushJob = await waitForJob(clientApp.url, pushStart.data.jobId);
+    assert.equal(pushJob.status, "completed", pushJob.error);
+
+    const hostList = listConversations(hostEnv.paths);
+    assert.equal(hostList.total, 4);
+    assert.ok(hostList.items.some((i) => i.conversation_id === "c_only"));
+
+    // 7) Simulate remote Antigravity running; push should be blocked with 409 safety guard
+    hostApp.ctx.skipProcessCheck = false;
+    process.env.AGY_SYNC_MOCK_RUNNING = "1";
+    try {
+      const blockedStart = await jsonReq(clientApp.url, "/api/remote/client/sync", "POST", {
+        url: remoteUrl,
+        token: validToken,
+        direction: "push",
+        selectedNewIds: ["c_only"],
+      });
+      const blockedJob = await waitForJob(clientApp.url, blockedStart.data.jobId);
+      assert.equal(blockedJob.status, "failed");
+      assert.equal(blockedJob.errorCode, "ANTIGRAVITY_RUNNING");
+    } finally {
+      delete process.env.AGY_SYNC_MOCK_RUNNING;
+    }
+  } finally {
+    await hostApp.close();
+    await clientApp.close();
+    hostEnv.cleanup();
+    clientEnv.cleanup();
+  }
+});

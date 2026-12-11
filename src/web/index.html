@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Antigravity History &amp; Memory Sync</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">AG</div>
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <span class="brand-title" data-i18n="brandTitle">Antigravity Sync</span>
+            <span class="version-pill" id="app-version"></span>
+          </div>
+          <div class="brand-sub" data-i18n="brandSub">History &amp; Memory Manager</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="nav-list">
+        <button class="nav-item active" data-view="conversations">
+          <span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
+          <span class="nav-label" data-i18n="navConversations">Conversations</span>
+          <span class="nav-badge" id="badge-conversations">0</span>
+        </button>
+        <button class="nav-item" data-view="export-import">
+          <span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg></span>
+          <span class="nav-label" data-i18n="navExportImport">Export &amp; Import</span>
+        </button>
+        <button class="nav-item" data-view="remote-sync">
+          <span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></span>
+          <span class="nav-label" data-i18n="navRemoteSync">Remote Sync</span>
+          <span class="nav-dot" id="dot-remote-host"></span>
+        </button>
+        <button class="nav-item" data-view="trash-backup">
+          <span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg></span>
+          <span class="nav-label" data-i18n="navTrashBackup">Trash &amp; Backups</span>
+          <span class="nav-badge" id="badge-trash">0</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="dir-info" id="sidebar-dir-info" data-i18n-title="dirTitle">
+          <div class="dir-label" data-i18n="dirLabel">Data Directory</div>
+          <div class="dir-path" id="sidebar-agy-dir" data-i18n="loading">Loading...</div>
+        </div>
+        <button class="btn btn-outline btn-sm full-width" id="btn-open-settings" data-i18n="btnSettings">Directory Settings</button>
+      </div>
+    </aside>
+
+    <!-- Main Area -->
+    <div class="main-area">
+      <!-- Topbar -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 class="page-title" id="page-title" data-i18n="titleConversations">Conversation History</h1>
+          <span class="host-pill" id="host-pill"></span>
+        </div>
+        <div class="topbar-right">
+          <div class="process-indicator" id="process-indicator">
+            <span class="status-dot" id="process-dot"></span>
+            <span id="process-text" data-i18n="processChecking">Checking Antigravity process...</span>
+          </div>
+          <button class="btn btn-outline btn-sm" id="btn-recheck-process" data-i18n="recheckProcess">Recheck</button>
+          <button class="btn btn-outline btn-sm" id="btn-toggle-lang" title="Switch language (EN / 中文)">中文</button>
+          <button class="btn btn-outline btn-sm" id="btn-toggle-theme" title="Switch theme" aria-label="Toggle theme"></button>
+        </div>
+      </header>
+
+      <!-- View Container -->
+      <main class="view-container" id="view-container"></main>
+    </div>
+  </div>
+
+  <!-- Right Transcript Preview Drawer -->
+  <div class="drawer-backdrop hidden" id="drawer-backdrop"></div>
+  <aside class="drawer hidden" id="transcript-drawer">
+    <div class="drawer-header">
+      <div>
+        <div class="drawer-title" id="drawer-title" data-i18n="drawerDefaultTitle">Conversation Preview</div>
+        <div class="drawer-meta" id="drawer-meta"></div>
+      </div>
+      <div class="drawer-actions">
+        <label class="checkbox-inline">
+          <input type="checkbox" id="drawer-show-tools" checked />
+          <span data-i18n="drawerShowTools">Show tool steps</span>
+        </label>
+        <button class="btn btn-ghost btn-sm" id="btn-close-drawer">✕</button>
+      </div>
+    </div>
+    <div class="drawer-body" id="drawer-body"></div>
+  </aside>
+
+  <!-- Modal -->
+  <div class="modal-backdrop hidden" id="modal-backdrop">
+    <div class="modal" id="modal-box">
+      <div class="modal-header">
+        <h3 class="modal-title" id="modal-title"></h3>
+        <button class="btn btn-ghost btn-sm" id="btn-close-modal">✕</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+      <div class="modal-footer" id="modal-footer"></div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
