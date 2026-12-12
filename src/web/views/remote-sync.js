@@ -326,6 +326,46 @@ function renderClientTab(body, helpers) {
   }
 }
 
+export function bindSelectionControls({ checkboxes, masterCheckbox }) {
+  const list = Array.from(checkboxes || []);
+
+  const syncState = () => {
+    const total = list.length;
+    let selected = 0;
+    for (const chk of list) {
+      if (chk.checked) selected += 1;
+    }
+    const allSelected = total > 0 && selected === total;
+    const someSelected = selected > 0 && selected < total;
+
+    if (masterCheckbox) {
+      masterCheckbox.disabled = total === 0;
+      masterCheckbox.checked = allSelected;
+      masterCheckbox.indeterminate = someSelected;
+    }
+    return { selected, total, allSelected, someSelected };
+  };
+
+  if (masterCheckbox) {
+    masterCheckbox.onchange = () => {
+      const next = Boolean(masterCheckbox.checked);
+      for (const chk of list) {
+        chk.checked = next;
+      }
+      syncState();
+    };
+  }
+
+  for (const chk of list) {
+    chk.onchange = () => {
+      syncState();
+    };
+  }
+
+  syncState();
+  return { syncState };
+}
+
 function renderRemoteDiff(target, helpers) {
   if (!remoteConn) return;
   const { data } = remoteConn;
@@ -386,7 +426,22 @@ function renderRemoteDiff(target, helpers) {
           </div>
           <div class="table-wrap" style="max-height:280px;overflow-y:auto">
             <table>
-              <thead><tr><th style="width:36px">${escapeHtml(t("colPick"))}</th><th>${escapeHtml(t("colConv"))}</th><th style="width:95px">${escapeHtml(t("colStatus"))}</th><th style="width:75px">${escapeHtml(t("colSize"))}</th></tr></thead>
+              <thead>
+                <tr>
+                  <th style="width:36px">
+                    <input
+                      type="checkbox"
+                      id="rem-pull-chk-all"
+                      title="${escapeHtml(t("chkAllTitle"))}"
+                      aria-label="${escapeHtml(t("chkAllTitle"))}"
+                      ${pullCandidates.length === 0 ? "disabled" : ""}
+                    />
+                  </th>
+                  <th>${escapeHtml(t("colConv"))}</th>
+                  <th style="width:95px">${escapeHtml(t("colStatus"))}</th>
+                  <th style="width:75px">${escapeHtml(t("colSize"))}</th>
+                </tr>
+              </thead>
               <tbody>
                 ${
                   pullCandidates.length > 0
@@ -415,7 +470,22 @@ function renderRemoteDiff(target, helpers) {
           </div>
           <div class="table-wrap" style="max-height:280px;overflow-y:auto">
             <table>
-              <thead><tr><th style="width:36px">${escapeHtml(t("colPick"))}</th><th>${escapeHtml(t("colConv"))}</th><th style="width:95px">${escapeHtml(t("colStatus"))}</th><th style="width:75px">${escapeHtml(t("colSize"))}</th></tr></thead>
+              <thead>
+                <tr>
+                  <th style="width:36px">
+                    <input
+                      type="checkbox"
+                      id="rem-push-chk-all"
+                      title="${escapeHtml(t("chkAllTitle"))}"
+                      aria-label="${escapeHtml(t("chkAllTitle"))}"
+                      ${pushCandidates.length === 0 ? "disabled" : ""}
+                    />
+                  </th>
+                  <th>${escapeHtml(t("colConv"))}</th>
+                  <th style="width:95px">${escapeHtml(t("colStatus"))}</th>
+                  <th style="width:75px">${escapeHtml(t("colSize"))}</th>
+                </tr>
+              </thead>
               <tbody>
                 ${
                   pushCandidates.length > 0
@@ -444,6 +514,16 @@ function renderRemoteDiff(target, helpers) {
       </div>
     </div>
   `;
+
+  bindSelectionControls({
+    checkboxes: target.querySelectorAll(".rem-pull-chk"),
+    masterCheckbox: target.querySelector("#rem-pull-chk-all"),
+  });
+
+  bindSelectionControls({
+    checkboxes: target.querySelectorAll(".rem-push-chk"),
+    masterCheckbox: target.querySelector("#rem-push-chk-all"),
+  });
 
   const startSync = async (direction) => {
     const selClass = direction === "pull" ? ".rem-pull-chk:checked" : ".rem-push-chk:checked";
