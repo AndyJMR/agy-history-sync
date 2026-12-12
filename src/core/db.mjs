@@ -3,6 +3,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { getDirStats, isValidConversationId } from "./paths.mjs";
 import { extractFolderName, loadProjectsMap, parseWorkspaceUris, uriToDisplayPath } from "./workspace.mjs";
+import { t } from "./i18n.mjs";
 
 export function tableExists(db, schema, table) {
   const row = db
@@ -227,7 +228,7 @@ export function listConversations(paths, options = {}) {
       const displayPath = uris.length > 0 ? uriToDisplayPath(uris[0]) : "";
       const folderName = extractFolderName(r.workspace_uris);
       const proj = r.project_id ? projectsMap.get(r.project_id) : null;
-      const projectName = proj?.name || folderName || "未分类";
+      const projectName = proj?.name || folderName || t("core.uncategorized");
 
       if (r.workspace_uris && r.workspace_uris !== "[]") {
         const wsKey = `${r.workspace_uris}\0${r.project_id || ""}`;
@@ -254,7 +255,7 @@ export function listConversations(paths, options = {}) {
 
       enriched.push({
         conversation_id: r.conversation_id,
-        title: r.title || "(无标题会话)",
+        title: r.title || t("core.untitledConversation"),
         preview: r.preview || "",
         step_count: r.step_count || 0,
         last_modified_time: r.last_modified_time,
@@ -332,7 +333,7 @@ export function readSummariesBrief(dbPath, pathsForSize = null) {
       .all();
     return rows.map((r) => ({
       conversation_id: r.conversation_id,
-      title: r.title || "(无标题会话)",
+      title: r.title || t("core.untitledConversation"),
       preview: r.preview || "",
       step_count: r.step_count || 0,
       last_modified_time: r.last_modified_time,
@@ -356,7 +357,7 @@ export function readSummariesBrief(dbPath, pathsForSize = null) {
  */
 export function exportSelectedSummariesDb(srcDbPath, outDbPath, selectedIds = null) {
   if (!fs.existsSync(srcDbPath)) {
-    throw new Error(`未找到源索引数据库：${srcDbPath}`);
+    throw new Error(t("core.sourceSummariesDbNotFound", { path: srcDbPath }));
   }
   fs.mkdirSync(path.dirname(outDbPath), { recursive: true });
   if (fs.existsSync(outDbPath)) {

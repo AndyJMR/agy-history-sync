@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { t } from "./i18n.mjs";
 
 /**
  * Parse conversation_summaries.workspace_uris (may be a JSON array or a single URI string)
@@ -103,7 +104,7 @@ export function listWorkspacesFromDb(dbPath, projectsDir) {
         key: `${r.workspace_uris}\0${r.project_id}`,
         workspace_uris: r.workspace_uris,
         project_id: r.project_id || "",
-        projectName: proj?.name || folderName || "(未命名工作区)",
+        projectName: proj?.name || folderName || t("core.unnamedWorkspace"),
         displayPath,
         folderName,
         count: r.count,

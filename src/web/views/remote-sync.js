@@ -38,6 +38,40 @@ function renderLanKindBadge(kind) {
   return `<span class="tag tag-same">${escapeHtml(t("lanKindOther"))}</span>`;
 }
 
+function getLocalizedTunnelInstallGuide(tunnel) {
+  const platform = tunnel?.platform;
+  if (platform === "win32") return t("tunnelInstallGuideWin");
+  if (platform === "darwin") return t("tunnelInstallGuideMac");
+  if (platform) return t("tunnelInstallGuideLinux");
+  return tunnel?.installGuide || t("tunnelInstallGuideLinux");
+}
+
+function formatTunnelError(err) {
+  const code = err?.code;
+  const meta = err?.meta || {};
+  const detailSuffix = meta.detail ? t("tunnelErrDetailSuffix", { detail: meta.detail }) : "";
+
+  if (code === "REMOTE_HOST_NOT_ACTIVE") {
+    return t("tunnelErrHostNotActive");
+  }
+  if (code === "CLOUDFLARED_NOT_FOUND") {
+    return getLocalizedTunnelInstallGuide({ platform: meta.platform });
+  }
+  if (code === "CLOUDFLARED_TIMEOUT") {
+    return t("tunnelErrTimeout", { seconds: meta.seconds || 25 });
+  }
+  if (code === "CLOUDFLARED_RATE_LIMITED") {
+    return `${t("tunnelErrRateLimited")}${detailSuffix}`;
+  }
+  if (code === "CLOUDFLARED_NETWORK_ERROR") {
+    return `${t("tunnelErrNetwork")}${detailSuffix}`;
+  }
+  if (code === "CLOUDFLARED_EXITED") {
+    return `${t("tunnelErrExited", { exitCode: meta.exitCode ?? "?" })}${detailSuffix}`;
+  }
+  return err?.message || String(err);
+}
+
 async function renderHostTab(body, helpers) {
   const status = await apiGet("/api/remote/host/status");
   const lanAddresses =
@@ -132,7 +166,7 @@ async function renderHostTab(body, helpers) {
             status.tunnel.running && status.tunnel.publicUrl
               ? `<div class="code-box" style="color:var(--info-text);background:var(--info-bg);border-color:var(--info-border)">${escapeHtml(status.tunnel.publicUrl)}</div>`
               : !status.tunnel.available
-                ? `<div class="muted" style="color:var(--warning-text)">${escapeHtml(status.tunnel.installGuide)}</div>`
+                ? `<div class="muted" style="color:var(--warning-text)">${escapeHtml(getLocalizedTunnelInstallGuide(status.tunnel))}</div>`
                 : `<div class="muted">${t("tunnelDetected", { path: escapeHtml(status.tunnel.binaryPath) })}</div>`
           }
         </div>
@@ -199,7 +233,7 @@ async function renderHostTab(body, helpers) {
         await renderHostTab(body, helpers);
         helpers.showToast(t("tunnelStartedToast"), "success");
       } catch (err) {
-        helpers.showToast(t("tunnelFailedToast", { error: err.message }), "error");
+        helpers.showToast(t("tunnelFailedToast", { error: formatTunnelError(err) }), "error");
         await renderHostTab(body, helpers);
       }
     };

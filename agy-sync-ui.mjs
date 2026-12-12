@@ -6,6 +6,7 @@
 
 import { spawn } from "node:child_process";
 import { APP_VERSION } from "./src/core/version.mjs";
+import { setDefaultLang, t } from "./src/core/i18n.mjs";
 import { checkNodeVersion } from "./src/core/paths.mjs";
 import { createAppServer } from "./src/server/index.mjs";
 import { createRemoteController } from "./src/server/routes-remote.mjs";
@@ -18,7 +19,15 @@ function parseArgs(argv) {
     agyDir: undefined,
     geminiDir: undefined,
     skipProcessCheck: false,
+    lang: undefined,
   };
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--lang" && args[i + 1]) {
+      opts.lang = args[i + 1];
+      setDefaultLang(opts.lang);
+      i++;
+    }
+  }
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--port" && args[i + 1]) {
@@ -29,26 +38,15 @@ function parseArgs(argv) {
       opts.agyDir = args[++i];
     } else if (a === "--gemini-dir" && args[i + 1]) {
       opts.geminiDir = args[++i];
+    } else if (a === "--lang" && args[i + 1]) {
+      i++;
     } else if (a === "--skip-process-check") {
       opts.skipProcessCheck = true;
     } else if (a === "-v" || a === "--version") {
       console.log(`v${APP_VERSION}`);
       process.exit(0);
     } else if (a === "-h" || a === "--help") {
-      console.log(`
-Antigravity 历史会话与记忆同步工具 (Web UI) v${APP_VERSION}
-
-用法：
-  node agy-sync-ui.mjs [选项]
-
-选项：
-  -v, --version         显示当前版本号
-  --port <端口>         指定本地监听端口（默认 37421，被占用自动递增）
-  --no-open             启动后不自动打开系统浏览器
-  --agy-dir <目录>      自定义 .gemini/antigravity 目录
-  --gemini-dir <目录>   自定义 .gemini 根目录
-  --skip-process-check  跳过 Antigravity 运行中进程检查（不建议）
-`);
+      console.log(t("cli.uiHelp", { version: APP_VERSION }));
       process.exit(0);
     }
   }
@@ -70,14 +68,14 @@ function openUrlInBrowser(url) {
 }
 
 async function main() {
+  const opts = parseArgs(process.argv);
   try {
     checkNodeVersion();
   } catch (err) {
-    console.error(`[错误] ${err.message}`);
+    console.error(`${t("cli.errorPrefix")} ${err.message}`);
     process.exit(1);
   }
 
-  const opts = parseArgs(process.argv);
   const app = await createAppServer({
     port: opts.port,
     overrides: { agyDir: opts.agyDir, geminiDir: opts.geminiDir },
@@ -86,18 +84,18 @@ async function main() {
   });
 
   console.log("=========================================================");
-  console.log(`  Antigravity 历史会话与记忆同步工具 (Web UI) v${APP_VERSION}`);
+  console.log(`  ${t("cli.uiTitle", { version: APP_VERSION })}`);
   console.log("=========================================================");
-  console.log(`  本地访问地址: ${app.url}`);
-  console.log(`  数据目录    : ${app.ctx.paths.agyDir}`);
-  console.log("  按 Ctrl+C 退出服务\n");
+  console.log(t("cli.uiLocalUrl", { url: app.url }));
+  console.log(t("cli.uiDataDir", { dir: app.ctx.paths.agyDir }));
+  console.log(t("cli.uiPressCtrlC"));
 
   if (opts.openBrowser) {
     openUrlInBrowser(app.url);
   }
 
   const shutdown = async () => {
-    console.log("\n正在关闭服务与临时隧道...");
+    console.log(t("cli.uiShuttingDown"));
     await app.close();
     process.exit(0);
   };
@@ -106,6 +104,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error("[启动失败]", err);
+  console.error(t("cli.startupFailedPrefix"), err);
   process.exit(1);
 });

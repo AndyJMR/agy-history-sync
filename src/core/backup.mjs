@@ -10,6 +10,7 @@ import {
 } from "./paths.mjs";
 import { assertCanWrite } from "./process-guard.mjs";
 import { locateMcpConfigPath } from "./memory-config.mjs";
+import { t } from "./i18n.mjs";
 
 function isValidBackupId(backupId) {
   return typeof backupId === "string" && /^_merge_backup_[a-zA-Z0-9_-]{6,64}$/.test(backupId);
@@ -108,15 +109,15 @@ export function listBackups(paths) {
 export function rollbackBackup(paths, backupId, options = {}) {
   assertCanWrite(options);
   if (!isValidBackupId(backupId)) {
-    throw new Error("无效的备份 ID");
+    throw new Error(t("core.invalidBackupId"));
   }
   const backupDir = safeResolveInside(paths.agyDir, backupId);
   if (!fs.existsSync(backupDir)) {
-    throw new Error(`备份目录不存在：${backupId}`);
+    throw new Error(t("core.backupDirNotFound", { id: backupId }));
   }
   const backupDb = path.join(backupDir, "conversation_summaries.db");
   if (!fs.existsSync(backupDb)) {
-    throw new Error(`备份中缺少 conversation_summaries.db：${backupId}`);
+    throw new Error(t("core.backupMissingDb", { id: backupId }));
   }
 
   // 1) Restore index DB and clean up any leftover WAL/SHM files
@@ -201,11 +202,11 @@ export function rollbackBackup(paths, backupId, options = {}) {
 
 export function deleteBackup(paths, backupId) {
   if (!isValidBackupId(backupId)) {
-    throw new Error("无效的备份 ID");
+    throw new Error(t("core.invalidBackupId"));
   }
   const backupDir = safeResolveInside(paths.agyDir, backupId);
   if (!fs.existsSync(backupDir)) {
-    throw new Error(`备份目录不存在：${backupId}`);
+    throw new Error(t("core.backupDirNotFound", { id: backupId }));
   }
   const bytes = getDirStats(backupDir).bytes;
   removePathSafe(backupDir);

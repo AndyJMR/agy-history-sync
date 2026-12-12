@@ -14,6 +14,7 @@ import path from "node:path";
 import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import { APP_VERSION } from "./src/core/version.mjs";
+import { setDefaultLang, t } from "./src/core/i18n.mjs";
 import {
   checkNodeVersion,
   formatBytes,
@@ -33,11 +34,11 @@ function handleWriteGuard(skipCheck) {
     assertCanWrite({ skipProcessCheck: skipCheck });
   } catch (err) {
     if (err instanceof AntigravityRunningError) {
-      console.error("\n[安全拦截] 检测到 Antigravity 相关进程仍在运行：", err.processes.join(", "));
-      console.error("为避免 SQLite 数据库被占用或 WAL 日志未落盘导致损坏，请先：");
-      console.error("  1. 完全退出 Antigravity 桌面端（包括右下角托盘图标）；");
-      console.error("  2. 确认任务管理器中已无 Antigravity.exe 和 language_server.exe；");
-      console.error("  3. 然后重新运行本工具。\n");
+      console.error(t("cli.guardBlocked", { processes: err.processes.join(", ") }));
+      console.error(t("cli.guardHintHeader"));
+      console.error(t("cli.guardStep1"));
+      console.error(t("cli.guardStep2"));
+      console.error(t("cli.guardStep3"));
       process.exit(2);
     }
     throw err;
@@ -49,7 +50,7 @@ async function runExport(opts) {
   const paths = resolveDataPaths({ agyDir: opts.agyDir });
 
   if (!fs.existsSync(paths.summariesDb)) {
-    console.error(`[错误] 未找到索引数据库：${paths.summariesDb}`);
+    console.error(t("cli.exportDbNotFound", { path: paths.summariesDb }));
     process.exit(1);
   }
 
@@ -57,24 +58,33 @@ async function runExport(opts) {
     opts.out || path.join(process.cwd(), `agy_export_${formatTimestamp()}`)
   );
 
-  console.log(`\n开始导出 Antigravity 历史会话...`);
-  console.log(`  源目录  : ${paths.agyDir}`);
-  console.log(`  导出目录: ${outDir}\n`);
+  console.log(t("cli.exportStarting"));
+  console.log(t("cli.exportSrcDir", { dir: paths.agyDir }));
+  console.log(t("cli.exportOutDir", { dir: outDir }));
 
   const res = exportBundleToDir(paths, outDir);
-  console.log(`  [1/4] 已导出干净的索引库 conversation_summaries.db`);
+  console.log(t("cli.exportStep1"));
   console.log(
-    `  [2/4] 已导出 conversations/: ${res.stats.convStats.copied} 个文件 (${formatBytes(res.stats.convStats.bytes)})`
+    t("cli.exportStep2", {
+      count: res.stats.convStats.copied,
+      size: formatBytes(res.stats.convStats.bytes),
+    })
   );
   console.log(
-    `  [3/4] 已导出 brain/        : ${res.stats.brainStats.copied} 个文件 (${formatBytes(res.stats.brainStats.bytes)})`
+    t("cli.exportStep3", {
+      count: res.stats.brainStats.copied,
+      size: formatBytes(res.stats.brainStats.bytes),
+    })
   );
   console.log(
-    `  [4/4] 已导出 annotations/  : ${res.stats.annoStats.copied} 个文件 (${formatBytes(res.stats.annoStats.bytes)})`
+    t("cli.exportStep4", {
+      count: res.stats.annoStats.copied,
+      size: formatBytes(res.stats.annoStats.bytes),
+    })
   );
 
-  console.log(`\n[完成] 共导出 ${res.meta.totalConversations} 条历史会话记录。`);
-  console.log(`请将以下整个文件夹与本脚本一起复制到目标电脑：\n  ${outDir}\n`);
+  console.log(t("cli.exportDone", { count: res.meta.totalConversations }));
+  console.log(t("cli.exportCopyHint", { dir: outDir }));
 }
 
 async function runImport(opts, rl) {
@@ -84,26 +94,22 @@ async function runImport(opts, rl) {
 
   const paths = resolveDataPaths({ agyDir: opts.agyDir });
   if (!fs.existsSync(paths.summariesDb)) {
-    console.error(
-      `[错误] 目标电脑未找到 ${paths.summariesDb}。\n请先在目标电脑安装并启动一次 Antigravity（初始化目录），退出后再运行本工具。`
-    );
+    console.error(t("cli.importTargetDbNotFound", { path: paths.summariesDb }));
     process.exit(1);
   }
 
-  console.log(
-    `\n${opts.dryRun ? "[预演模式 Dry-Run - 不修改任何文件]" : "开始安全合并 Antigravity 历史会话..."}`
-  );
-  console.log(`  导入来源  : ${path.resolve(opts.from)}`);
-  console.log(`  本机目录  : ${paths.agyDir}\n`);
+  console.log(opts.dryRun ? t("cli.importDryRunHeader") : t("cli.importStartHeader"));
+  console.log(t("cli.importFrom", { path: path.resolve(opts.from) }));
+  console.log(t("cli.importLocalDir", { dir: paths.agyDir }));
 
   const insp = inspectImportSource(opts.from, paths);
   try {
     const { summary } = insp.diff;
-    console.log(`数据库对比结果：`);
-    console.log(`  本机现有会话  : ${summary.localTotal} 条`);
-    console.log(`  导入包内会话  : ${summary.sourceTotal} 条`);
-    console.log(`  将新增合并会话: ${summary.onlySourceCount} 条`);
-    console.log(`  已存在自动跳过: ${summary.sourceTotal - summary.onlySourceCount} 条\n`);
+    console.log(t("cli.diffHeader"));
+    console.log(t("cli.diffLocalTotal", { count: summary.localTotal }));
+    console.log(t("cli.diffSourceTotal", { count: summary.sourceTotal }));
+    console.log(t("cli.diffWillAdd", { count: summary.onlySourceCount }));
+    console.log(t("cli.diffWillSkip", { count: summary.sourceTotal - summary.onlySourceCount }));
 
     const workspaceRemap = new Map();
     if (
@@ -115,29 +121,35 @@ async function runImport(opts, rl) {
     ) {
       const unmatched = insp.workspaceMappings.filter((m) => m.matchType !== "exact");
       if (unmatched.length > 0) {
-        console.log(`检测到导入会话中有 ${unmatched.length} 个工作区与本机现有项目路径/ID 不同：`);
-        const wantMap = (
-          await rl.question("是否要将这些导入会话重新归类到本机已有项目下？(y/N，默认 N 保留原路径): ")
-        )
-          .trim()
-          .toLowerCase();
+        console.log(t("cli.remapDetected", { count: unmatched.length }));
+        const wantMap = (await rl.question(t("cli.remapAsk"))).trim().toLowerCase();
 
         if (wantMap === "y" || wantMap === "yes") {
-          console.log("\n本机已有项目列表：");
+          console.log(t("cli.remapLocalList"));
           insp.dstWorkspaces.forEach((w, idx) => {
             console.log(
-              `  [${idx + 1}] ${w.displayPath || w.workspace_uris}  (project_id: ${w.project_id || "无"}, 现有 ${w.count} 条)`
+              t("cli.remapLocalItem", {
+                index: idx + 1,
+                display: w.displayPath || w.workspace_uris,
+                projectId: w.project_id || t("cli.remapNone"),
+                count: w.count,
+              })
             );
           });
-          console.log("  [0] 保持原样不映射\n");
+          console.log(t("cli.remapKeepOriginal"));
 
           for (const u of unmatched) {
             const recHint = u.recommendedTarget
-              ? ` [推荐: ${u.recommendedTarget.projectName}]`
+              ? t("cli.remapRecommended", { name: u.recommendedTarget.projectName })
               : "";
             const ans = (
               await rl.question(
-                `源工作区 ${u.displayPath || u.workspace_uris} (${u.count} 条)${recHint} -> 映射到本机项目编号 [0-${insp.dstWorkspaces.length}] (默认 0): `
+                t("cli.remapPrompt", {
+                  display: u.displayPath || u.workspace_uris,
+                  count: u.count,
+                  rec: recHint,
+                  max: insp.dstWorkspaces.length,
+                })
               )
             ).trim();
             const num = Number(ans);
@@ -162,33 +174,59 @@ async function runImport(opts, rl) {
     );
 
     if (opts.dryRun) {
-      console.log(`[1/4] (预演) 正式执行时将自动备份本机索引库与缓存文件`);
+      console.log(t("cli.importStep1Dry"));
     } else {
-      console.log(`[1/4] 已备份本机索引与缓存至：${res.backupDir}`);
+      console.log(t("cli.importStep1Done", { dir: res.backupDir }));
     }
 
     const s = res.newFileStats;
+    const dryTag = opts.dryRun ? t("cli.importDryTag") : "";
     console.log(
-      `[2/4] 目录增量合并${opts.dryRun ? "（预演）" : ""}：\n` +
-        `      conversations/: 新增 ${s.conversations.copied} 个，跳过 ${s.conversations.skipped} 个 (${formatBytes(s.conversations.bytes)})\n` +
-        `      brain/        : 新增 ${s.brain.copied} 个，跳过 ${s.brain.skipped} 个 (${formatBytes(s.brain.bytes)})\n` +
-        `      annotations/  : 新增 ${s.annotations.copied} 个，跳过 ${s.annotations.skipped} 个 (${formatBytes(s.annotations.bytes)})`
+      [
+        t("cli.importStep2Header", { dryTag }),
+        t("cli.importStep2Row", {
+          label: "conversations/",
+          copied: s.conversations.copied,
+          skipped: s.conversations.skipped,
+          size: formatBytes(s.conversations.bytes),
+        }),
+        t("cli.importStep2Row", {
+          label: "brain/        ",
+          copied: s.brain.copied,
+          skipped: s.brain.skipped,
+          size: formatBytes(s.brain.bytes),
+        }),
+        t("cli.importStep2Row", {
+          label: "annotations/  ",
+          copied: s.annotations.copied,
+          skipped: s.annotations.skipped,
+          size: formatBytes(s.annotations.bytes),
+        }),
+      ].join("\n")
     );
 
     if (opts.dryRun) {
-      console.log(`[3/4] (预演) 将在事务内合并 ${res.dbResult.newIds.length} 条记录到 conversation_summaries.db`);
-      console.log(`[4/4] (预演) 将移走 agyhub_summaries_proto.pb 缓存，以便下次启动自动刷新列表`);
-      console.log(`\n[预演完成] 未修改任何文件。确认无误后去掉 --dry-run 即可正式合并。\n`);
+      console.log(t("cli.importStep3Dry", { count: res.dbResult.newIds.length }));
+      console.log(t("cli.importStep4Dry"));
+      console.log(t("cli.importDryDone"));
       return;
     }
 
+    const remapSuffix =
+      res.dbResult.remappedRows > 0
+        ? t("cli.importRemapSuffix", { count: res.dbResult.remappedRows })
+        : "";
     console.log(
-      `[3/4] 数据库合并完成：新增会话摘要 ${res.dbResult.sumInserted} 条，搜索索引 ${res.dbResult.ftsInserted} 条，父子关系 ${res.dbResult.parInserted} 条` +
-        (res.dbResult.remappedRows > 0 ? `，工作区重映射 ${res.dbResult.remappedRows} 条` : "")
+      t("cli.importStep3Done", {
+        sum: res.dbResult.sumInserted,
+        fts: res.dbResult.ftsInserted,
+        par: res.dbResult.parInserted,
+        remapSuffix,
+      })
     );
-    console.log(`[4/4] 已清理旧侧边栏缓存 agyhub_summaries_proto.pb（备份已保存，重启后自动重建）`);
-    console.log(`\n[全部完成] 现在可以重新打开 Antigravity 查看合并后的历史会话！`);
-    console.log(`如需恢复到合并前状态，可使用 Web UI 一键回滚或拷回备份：\n  ${res.backupDir}\n`);
+    console.log(t("cli.importStep4Done"));
+    console.log(t("cli.importAllDone"));
+    console.log(t("cli.importRollbackHint", { dir: res.backupDir }));
   } finally {
     if (insp.isTemp) {
       removePathSafe(insp.workDir);
@@ -198,6 +236,13 @@ async function runImport(opts, rl) {
 
 function parseArgs(argv) {
   const args = argv.slice(2);
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--lang" && args[i + 1]) {
+      setDefaultLang(args[i + 1]);
+      i++;
+    }
+  }
+
   const cmd = args[0] && !args[0].startsWith("-") ? args[0] : "interactive";
   const opts = {
     cmd,
@@ -217,6 +262,8 @@ function parseArgs(argv) {
       opts.from = args[++i];
     } else if (a === "--agy-dir" && args[i + 1]) {
       opts.agyDir = args[++i];
+    } else if (a === "--lang" && args[i + 1]) {
+      i++;
     } else if (a === "--dry-run") {
       opts.dryRun = true;
     } else if (a === "--no-prompt") {
@@ -233,54 +280,37 @@ function parseArgs(argv) {
 }
 
 function printHelp() {
-  console.log(`
-Antigravity 历史会话跨电脑迁移 & 安全合并工具 (CLI) v${APP_VERSION}
-
-用法：
-  node agy-sync.mjs                                    交互式菜单
-  node agy-sync.mjs export [--out <导出目录>]          导出本机历史会话包
-  node agy-sync.mjs import --from <导出目录或.zip> [选项]  安全合并导入到本机
-  node agy-sync-ui.mjs                                 启动本地 Web UI 管理与远程同步
-
-常用选项：
-  -v, --version         显示当前版本号
-  --dry-run             仅预演统计，不修改任何文件或数据库
-  --no-prompt           非交互模式，跳过工作区重映射询问
-  --agy-dir <目录>      手动指定 .gemini/antigravity 目录（默认自动探测）
-  --skip-process-check  跳过 Antigravity 运行中进程检查（不建议）
-`);
+  console.log(t("cli.help", { version: APP_VERSION }));
 }
 
 async function runInteractive() {
   const rl = readline.createInterface({ input, output });
   try {
     console.log("==================================================");
-    console.log(`  Antigravity 历史会话 跨电脑迁移 & 安全合并工具 v${APP_VERSION}`);
+    console.log(t("cli.menuTitle", { version: APP_VERSION }));
     console.log("==================================================");
-    console.log("操作前请确保 Antigravity 客户端已完全退出。\n");
-    console.log("  [1] 导出本机历史会话（在旧电脑上执行）");
-    console.log("  [2] 合并导入会话包  （在新电脑上执行，不覆盖已有会话）");
-    console.log("  [3] 预演合并导入    （Dry-Run，只统计不修改任何文件）");
-    console.log("  [0] 退出\n");
+    console.log(t("cli.menuWarn"));
+    console.log(t("cli.menuOpt1"));
+    console.log(t("cli.menuOpt2"));
+    console.log(t("cli.menuOpt3"));
+    console.log(t("cli.menuOpt0"));
 
-    const choice = (await rl.question("请选择操作 [0-3]: ")).trim();
+    const choice = (await rl.question(t("cli.menuPrompt"))).trim();
     if (choice === "1") {
       const defaultOut = path.join(process.cwd(), `agy_export_${formatTimestamp()}`);
-      const outInput = (await rl.question(`请输入导出目录（直接回车使用默认 ${defaultOut}）: `)).trim();
+      const outInput = (await rl.question(t("cli.menuExportDirPrompt", { defaultOut }))).trim();
       await runExport({ out: outInput || defaultOut, skipProcessCheck: false });
     } else if (choice === "2" || choice === "3") {
-      const fromInput = (
-        await rl.question("请拖入或粘贴导入包路径（支持 .zip 或包含 conversation_summaries.db 的文件夹）: ")
-      )
+      const fromInput = (await rl.question(t("cli.menuImportPathPrompt")))
         .trim()
         .replace(/^["']|["']$/g, "");
       if (!fromInput) {
-        console.error("[错误] 未提供导入包路径。");
+        console.error(t("cli.menuMissingImportPath"));
         process.exit(1);
       }
       await runImport({ from: fromInput, dryRun: choice === "3", noPrompt: false, skipProcessCheck: false }, rl);
     } else {
-      console.log("已退出。");
+      console.log(t("cli.menuExited"));
     }
   } finally {
     rl.close();
@@ -288,13 +318,13 @@ async function runInteractive() {
 }
 
 async function main() {
+  const opts = parseArgs(process.argv);
   try {
     checkNodeVersion();
   } catch (err) {
-    console.error(`[错误] ${err.message}`);
+    console.error(`${t("cli.errorPrefix")} ${err.message}`);
     process.exit(1);
   }
-  const opts = parseArgs(process.argv);
 
   if (opts.cmd === "version") {
     console.log(`v${APP_VERSION}`);
@@ -304,7 +334,7 @@ async function main() {
     await runExport(opts);
   } else if (opts.cmd === "import") {
     if (!opts.from) {
-      console.error("[错误] import 命令必须提供 --from <导出目录或.zip>");
+      console.error(t("cli.importMissingFromArg"));
       printHelp();
       process.exit(1);
     }
@@ -320,6 +350,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error("[未预期错误]", err);
+  console.error(t("cli.unexpectedErrorPrefix"), err);
   process.exit(1);
 });

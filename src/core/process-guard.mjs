@@ -1,8 +1,9 @@
 import { execSync } from "node:child_process";
+import { t } from "./i18n.mjs";
 
 export class AntigravityRunningError extends Error {
   constructor(processes) {
-    super(`检测到 Antigravity 相关进程仍在运行：${processes.join(", ")}`);
+    super(t("core.antigravityRunning", { processes: processes.join(", ") }));
     this.name = "AntigravityRunningError";
     this.code = "ANTIGRAVITY_RUNNING";
     this.statusCode = 409;

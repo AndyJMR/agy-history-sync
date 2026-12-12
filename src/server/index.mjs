@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { removePathSafe, resolveDataPaths } from "../core/paths.mjs";
 import { ImportSessionStore } from "../core/sync-engine.mjs";
+import { detectRequestLang, runWithLang, t } from "../core/i18n.mjs";
 import { listenWithFallback, sendJson, serveStaticFile } from "./http-utils.mjs";
 import { handleLocalApi } from "./routes-local.mjs";
 
@@ -33,28 +34,31 @@ export async function createAppServer(options = {}) {
     ctx.remote = remoteRouterFactory(ctx);
   }
 
-  const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url || "/", `http://${req.headers.host || "127.0.0.1"}`);
+  const server = http.createServer((req, res) => {
+    const lang = detectRequestLang(req);
+    return runWithLang(lang, async () => {
+      const url = new URL(req.url || "/", `http://${req.headers.host || "127.0.0.1"}`);
 
-    if (url.pathname.startsWith("/api/remote/")) {
-      if (ctx.remote && (await ctx.remote.handleLocalControl(req, res, url))) {
+      if (url.pathname.startsWith("/api/remote/")) {
+        if (ctx.remote && (await ctx.remote.handleLocalControl(req, res, url))) {
+          return;
+        }
+        return sendJson(res, 404, { error: t("server.remoteApiUnavailable") });
+      }
+
+      if (url.pathname.startsWith("/api/")) {
+        const handled = await handleLocalApi(req, res, url, ctx);
+        if (handled !== false) return;
+        return sendJson(res, 404, { error: t("server.unknownEndpoint", { method: req.method, path: url.pathname }) });
+      }
+
+      if (serveStaticFile(req, res, WEB_ROOT, url.pathname)) {
         return;
       }
-      return sendJson(res, 404, { error: "远程同步接口未启用或路径不存在" });
-    }
 
-    if (url.pathname.startsWith("/api/")) {
-      const handled = await handleLocalApi(req, res, url, ctx);
-      if (handled !== false) return;
-      return sendJson(res, 404, { error: `未知接口：${req.method} ${url.pathname}` });
-    }
-
-    if (serveStaticFile(req, res, WEB_ROOT, url.pathname)) {
-      return;
-    }
-
-    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
-    res.end("Not Found");
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Not Found");
+    });
   });
 
   // Allow long-running transfers for large imports/exports without hitting the default 5-minute request timeout

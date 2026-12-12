@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { t } from "../core/i18n.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -92,12 +93,55 @@ export function findCloudflaredBinary(options = {}) {
   return null;
 }
 
+export function diagnoseCloudflaredExit(code, rawOutput = "") {
+  const lines = String(rawOutput || "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  // Pick the most informative error line (prefer explicit error/failed/429 lines)
+  const detailLine =
+    [...lines]
+      .reverse()
+      .find((l) => /\b(ERR|ERROR|failed|status\s+\d{3}|429|timeout|refused|no such host|x509|tls)\b/i.test(l)) ||
+    lines[lines.length - 1] ||
+    "";
+
+  const fullText = lines.join("\n");
+  const detailSuffix = detailLine ? t("tunnel.detailSuffix", { detail: detailLine }) : "";
+  if (/status\s+429|too many requests|Tunnelstore request failed/i.test(fullText)) {
+    return {
+      code: "CLOUDFLARED_RATE_LIMITED",
+      meta: { exitCode: code, detail: detailLine },
+      message: `${t("tunnel.rateLimited")}${detailSuffix}`,
+    };
+  }
+  if (/no such host|dial tcp|i\/o timeout|connection refused|tls|x509|network is unreachable/i.test(fullText)) {
+    return {
+      code: "CLOUDFLARED_NETWORK_ERROR",
+      meta: { exitCode: code, detail: detailLine },
+      message: `${t("tunnel.networkError")}${detailSuffix}`,
+    };
+  }
+  return {
+    code: "CLOUDFLARED_EXITED",
+    meta: { exitCode: code, detail: detailLine },
+    message: `${t("tunnel.exited", { code })}${detailSuffix}`,
+  };
+}
+
+export function formatCloudflaredExitError(code, rawOutput = "") {
+  return diagnoseCloudflaredExit(code, rawOutput).message;
+}
+
 export class CloudflaredTunnelManager {
   constructor() {
     this.child = null;
     this.publicUrl = null;
     this.startedAt = null;
     this.lastError = null;
+    this.lastErrorCode = null;
+    this.lastErrorMeta = null;
     this.targetPort = null;
   }
 
@@ -106,17 +150,20 @@ export class CloudflaredTunnelManager {
     return {
       available: Boolean(binaryPath),
       binaryPath,
+      platform: process.platform,
       running: Boolean(this.child && !this.child.killed),
       publicUrl: this.publicUrl,
       startedAt: this.startedAt,
       targetPort: this.targetPort,
       error: this.lastError,
+      errorCode: this.lastErrorCode,
+      errorMeta: this.lastErrorMeta,
       installGuide:
         process.platform === "win32"
-          ? "未检测到 cloudflared。可通过 winget install Cloudflare.cloudflared 安装，或下载 cloudflared.exe 放置到本工具根目录。"
+          ? t("tunnel.installGuideWin")
           : process.platform === "darwin"
-            ? "未检测到 cloudflared。可通过 brew install cloudflared 安装，或将可执行文件放置到本工具根目录。"
-            : "未检测到 cloudflared。请安装 cloudflared 或将其放置到本工具根目录。",
+            ? t("tunnel.installGuideMac")
+            : t("tunnel.installGuideLinux"),
     };
   }
 
@@ -125,6 +172,8 @@ export class CloudflaredTunnelManager {
     if (!binaryPath) {
       const err = new Error(this.getStatus().installGuide);
       err.statusCode = 400;
+      err.code = "CLOUDFLARED_NOT_FOUND";
+      err.meta = { platform: process.platform };
       throw err;
     }
 
@@ -134,6 +183,8 @@ export class CloudflaredTunnelManager {
     await this.stop();
 
     this.lastError = null;
+    this.lastErrorCode = null;
+    this.lastErrorMeta = null;
     this.publicUrl = null;
     this.targetPort = targetPort;
 
@@ -147,16 +198,23 @@ export class CloudflaredTunnelManager {
       this.startedAt = new Date().toISOString();
 
       let settled = false;
+      let outputTail = "";
       const timer = setTimeout(() => {
         if (!settled) {
           settled = true;
-          this.lastError = "等待 cloudflared 分配临时公网地址超时（25秒）";
-          this.stop().finally(() => reject(new Error(this.lastError)));
+          this.lastError = t("tunnel.timeout", { seconds: 25 });
+          this.lastErrorCode = "CLOUDFLARED_TIMEOUT";
+          this.lastErrorMeta = { seconds: 25 };
+          const err = new Error(this.lastError);
+          err.code = this.lastErrorCode;
+          err.meta = this.lastErrorMeta;
+          this.stop().finally(() => reject(err));
         }
       }, 25000);
 
       const handleChunk = (chunk) => {
         const text = chunk.toString("utf8");
+        outputTail = (outputTail + text).slice(-4096);
         const match = text.match(/https:\/\/[a-zA-Z0-9-]+\.trycloudflare\.com/);
         if (match && !settled) {
           settled = true;
@@ -171,22 +229,31 @@ export class CloudflaredTunnelManager {
 
       child.on("error", (err) => {
         this.lastError = err.message;
+        this.lastErrorCode = "CLOUDFLARED_SPAWN_ERROR";
+        this.lastErrorMeta = { detail: err.message };
         if (!settled) {
           settled = true;
           clearTimeout(timer);
+          err.code = this.lastErrorCode;
+          err.meta = this.lastErrorMeta;
           reject(err);
         }
       });
 
-      child.on("exit", (code) => {
+      child.on("close", (code) => {
         this.child = null;
         this.publicUrl = null;
         if (!settled) {
           settled = true;
           clearTimeout(timer);
-          const msg = `cloudflared 提前退出 (code=${code})`;
-          this.lastError = msg;
-          reject(new Error(msg));
+          const diag = diagnoseCloudflaredExit(code, outputTail);
+          this.lastError = diag.message;
+          this.lastErrorCode = diag.code;
+          this.lastErrorMeta = diag.meta;
+          const err = new Error(diag.message);
+          err.code = diag.code;
+          err.meta = diag.meta;
+          reject(err);
         }
       });
     });

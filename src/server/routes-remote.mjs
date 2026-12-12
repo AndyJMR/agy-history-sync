@@ -21,6 +21,7 @@ import {
 } from "../core/sync-engine.mjs";
 import { listenWithFallback, readJsonBody, readRawBody, sendError, sendJson } from "./http-utils.mjs";
 import { CloudflaredTunnelManager } from "./tunnel.mjs";
+import { detectRequestLang, getLang, runWithLang, t } from "../core/i18n.mjs";
 
 const DEFAULT_MAX_BATCH_BYTES = 25 * 1024 * 1024; // 25 MB per HTTP batch (safe under CF 100 MB limit)
 const DEFAULT_LARGE_CONV_BYTES = 60 * 1024 * 1024; // 60 MB threshold to switch to per-file chunking
@@ -165,22 +166,22 @@ export function formatRemoteFetchError(err, baseUrl) {
 
   let message;
   if (code === "ECONNREFUSED") {
-    message = `无法连接到 ${baseUrl}（连接被拒绝 ECONNREFUSED）。请确认远端已开启主机模式、端口正确且防火墙未拦截。`;
+    message = t("remote.errConnRefused", { baseUrl });
   } else if (code === "ETIMEDOUT" || code === "UND_ERR_CONNECT_TIMEOUT" || code === "ABORT_ERR") {
-    message = `连接 ${baseUrl} 超时（${code}）。请确认两台电脑在同一局域网（或已连接 Tailscale / 公网隧道），并检查远端防火墙是否放行端口 ${port || "37521"}。`;
+    message = t("remote.errTimeout", { baseUrl, code, port: port || "37521" });
   } else if (code === "EHOSTUNREACH" || code === "ENETUNREACH") {
-    message = `无法到达 ${baseUrl}（网络不可达 ${code}）。请确认两台电脑处于同一局域网或组网环境中。`;
+    message = t("remote.errUnreachable", { baseUrl, code });
   } else if (code === "ENOTFOUND" || code === "EAI_AGAIN") {
-    message = `无法解析远端地址 ${baseUrl}（${code}）。请检查域名或网络连接是否正常。`;
+    message = t("remote.errDns", { baseUrl, code });
   } else if (code === "ECONNRESET" || code === "UND_ERR_SOCKET") {
-    message = `与 ${baseUrl} 的连接被意外断开（${code}）。`;
+    message = t("remote.errReset", { baseUrl, code });
   } else {
     const detail = [code, cause?.message || err?.message].filter(Boolean).join(": ");
-    message = `无法连接到 ${baseUrl}（${detail || "网络请求失败"}）。`;
+    message = t("remote.errGeneric", { baseUrl, detail: detail || t("remote.errNetworkFallback") });
   }
 
   if (hostname && isLikelyVirtualOrLocalOnlyHost(hostname)) {
-    message += ` 提示：${hostname} 可能是 Docker / WSL / 虚拟机或代理的虚拟网卡地址，无法跨电脑直连；请在主机端「局域网/组网直连地址」中改选真实局域网 IP（如 192.168.x.x / 10.x.x.x）或使用公网隧道。`;
+    message += t("remote.errVirtualIpHint", { hostname });
   }
 
   const wrapped = new Error(message);
@@ -244,12 +245,12 @@ export function createRemoteController(ctx) {
 
   function verifyPeerAuth(req, res) {
     if (!token || Date.now() > expiresAt) {
-      sendJson(res, 401, { error: "配对令牌已过期或主机模式未开启", code: "TOKEN_EXPIRED" });
+      sendJson(res, 401, { error: t("remote.tokenExpired"), code: "TOKEN_EXPIRED" });
       return false;
     }
     const provided = req.headers["x-agy-token"];
     if (!timingSafeTokenMatch(token, provided)) {
-      sendJson(res, 401, { error: "配对令牌无效", code: "TOKEN_INVALID" });
+      sendJson(res, 401, { error: t("remote.tokenInvalid"), code: "TOKEN_INVALID" });
       return false;
     }
     return true;
@@ -321,7 +322,7 @@ export function createRemoteController(ctx) {
         const body = await readJsonBody(req);
         const id = body.conversationId;
         if (!isValidConversationId(id)) {
-          return sendJson(res, 400, { error: "无效的会话 ID" });
+          return sendJson(res, 400, { error: t("core.invalidConversationId") });
         }
         const entries = collectConversationFileEntries(ctx.paths, [id]).map((e) => ({
           name: e.name,
@@ -419,7 +420,7 @@ export function createRemoteController(ctx) {
         const sid = decodeURIComponent(pushBatchMatch[1]);
         const session = pushSessions.get(sid);
         if (!session) {
-          return sendJson(res, 404, { error: "推送会话不存在或已结束" });
+          return sendJson(res, 404, { error: t("remote.pushSessionNotFound") });
         }
         const zipBuf = await readRawBody(req, 100 * 1024 * 1024);
         const extracted = extractZipToDir(zipBuf, session.stagingDir);
@@ -433,7 +434,7 @@ export function createRemoteController(ctx) {
         const sid = decodeURIComponent(pushCommitMatch[1]);
         const session = pushSessions.get(sid);
         if (!session) {
-          return sendJson(res, 404, { error: "推送会话不存在或已结束" });
+          return sendJson(res, 404, { error: t("remote.pushSessionNotFound") });
         }
         const body = await readJsonBody(req);
         try {
@@ -467,7 +468,7 @@ export function createRemoteController(ctx) {
         return sendJson(res, 200, { ok: true });
       }
 
-      return sendJson(res, 404, { error: "未知远端接口" });
+      return sendJson(res, 404, { error: t("remote.unknownPeerEndpoint") });
     } catch (err) {
       return sendError(res, err);
     }
@@ -482,7 +483,7 @@ export function createRemoteController(ctx) {
     expiresAt = Date.now() + ttlMinutes * 60 * 1000;
 
     if (!remoteServer) {
-      remoteServer = http.createServer(handlePeerRequest);
+      remoteServer = http.createServer((req, res) => runWithLang(detectRequestLang(req), () => handlePeerRequest(req, res)));
       const bindHost = lanEnabled ? "0.0.0.0" : "127.0.0.1";
       remotePort = await listenWithFallback(remoteServer, bindHost, requestedPort);
     }
@@ -509,6 +510,7 @@ export function createRemoteController(ctx) {
   async function remoteFetch(baseUrl, remoteToken, endpoint, options = {}) {
     const headers = {
       "X-Agy-Token": remoteToken,
+      "X-Agy-Lang": getLang(),
       ...(options.headers || {}),
     };
     const { timeoutMs, ...fetchOptions } = options;
@@ -526,7 +528,7 @@ export function createRemoteController(ctx) {
       throw formatRemoteFetchError(err, baseUrl);
     }
     if (!resp.ok) {
-      let errMsg = `远端请求失败 (${resp.status})`;
+      let errMsg = t("remote.requestFailed", { status: resp.status });
       let errCode = "REMOTE_ERROR";
       let processes = undefined;
       try {
@@ -587,8 +589,8 @@ export function createRemoteController(ctx) {
 
       // Batch 0: pull clean conversation_summaries.db subset + extended memory/config
       if (allTargetIds.length > 0 || modules) {
-        if (job.cancelled) throw new Error("同步任务已取消");
-        job.stage = "拉取索引库与记忆配置...";
+        if (job.cancelled) throw new Error(t("remote.jobCancelled"));
+        job.stage = t("remote.stagePullMeta");
         const resp = await remoteFetch(baseUrl, remoteToken, "/api/remote/peer/pull-batch", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -606,9 +608,9 @@ export function createRemoteController(ctx) {
 
       // Pull normal conversations in batches
       for (const batch of normalBatches) {
-        if (job.cancelled) throw new Error("同步任务已取消");
+        if (job.cancelled) throw new Error(t("remote.jobCancelled"));
         const batchIds = batch.map((b) => b.id);
-        job.stage = `拉取会话批次 (${job.completedBatches + 1}/${job.totalBatches})...`;
+        job.stage = t("remote.stagePullBatch", { current: job.completedBatches + 1, total: job.totalBatches });
         const resp = await remoteFetch(baseUrl, remoteToken, "/api/remote/peer/pull-batch", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -623,8 +625,8 @@ export function createRemoteController(ctx) {
 
       // Oversized single conversations: pull and assemble chunked by file
       for (const largeId of largeIds) {
-        if (job.cancelled) throw new Error("同步任务已取消");
-        job.stage = `分析大历史会话 ${largeId} 的文件分片...`;
+        if (job.cancelled) throw new Error(t("remote.jobCancelled"));
+        job.stage = t("remote.stageAnalyzeLarge", { id: largeId });
         const filesResp = await remoteFetch(baseUrl, remoteToken, "/api/remote/peer/conversation-files", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -635,8 +637,8 @@ export function createRemoteController(ctx) {
         job.totalBatches += Math.max(0, fileBatches.length - 1);
 
         for (let fi = 0; fi < fileBatches.length; fi++) {
-          if (job.cancelled) throw new Error("同步任务已取消");
-          job.stage = `按文件分片拉取大历史会话 (${fi + 1}/${fileBatches.length})...`;
+          if (job.cancelled) throw new Error(t("remote.jobCancelled"));
+          job.stage = t("remote.stagePullLargeChunk", { current: fi + 1, total: fileBatches.length });
           const resp = await remoteFetch(baseUrl, remoteToken, "/api/remote/peer/pull-files", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -650,8 +652,8 @@ export function createRemoteController(ctx) {
         job.completedItems += 1;
       }
 
-      if (job.cancelled) throw new Error("同步任务已取消");
-      job.stage = "正在本机单事务安全合并...";
+      if (job.cancelled) throw new Error(t("remote.jobCancelled"));
+      job.stage = t("remote.stageMergeLocal");
       const mergeResult = applyImportFromDir(
         stagingDir,
         ctx.paths,
@@ -664,7 +666,7 @@ export function createRemoteController(ctx) {
         { dryRun: false, skipProcessCheck: ctx.skipProcessCheck }
       );
       job.status = "completed";
-      job.stage = "拉取合并完成";
+      job.stage = t("remote.stagePullDone");
       job.result = mergeResult;
     } finally {
       removePathSafe(stagingDir);
@@ -685,7 +687,7 @@ export function createRemoteController(ctx) {
     } = params;
 
     // 1) Start push session on remote (remote automatically verifies Antigravity is closed)
-    job.stage = "连接远端并检查进程安全状态...";
+    job.stage = t("remote.stageConnectPeer");
     const startResp = await remoteFetch(baseUrl, remoteToken, "/api/remote/peer/push-session/start", {
       method: "POST",
     });
@@ -717,8 +719,8 @@ export function createRemoteController(ctx) {
 
       // Batch 0: push index sub-DB + extended memory modules
       if (expandedIds.length > 0 || modules) {
-        if (job.cancelled) throw new Error("同步任务已取消");
-        job.stage = "推送索引库与记忆配置...";
+        if (job.cancelled) throw new Error(t("remote.jobCancelled"));
+        job.stage = t("remote.stagePushMeta");
         const entries = [];
         if (expandedIds.length > 0 && fs.existsSync(ctx.paths.summariesDb)) {
           const tmpDb = path.join(tmpDir, "conversation_summaries.db");
@@ -747,9 +749,9 @@ export function createRemoteController(ctx) {
 
       // Push normal conversations in batches
       for (const batch of normalBatches) {
-        if (job.cancelled) throw new Error("同步任务已取消");
+        if (job.cancelled) throw new Error(t("remote.jobCancelled"));
         const batchIds = batch.map((b) => b.id);
-        job.stage = `推送会话批次 (${job.completedBatches + 1}/${job.totalBatches})...`;
+        job.stage = t("remote.stagePushBatch", { current: job.completedBatches + 1, total: job.totalBatches });
         const fileEntries = collectConversationFileEntries(ctx.paths, batchIds);
         const zipBuf = createZipBuffer(fileEntries.map((f) => ({ name: f.name, filePath: f.filePath })));
         await remoteFetch(
@@ -769,14 +771,14 @@ export function createRemoteController(ctx) {
 
       // Oversized single conversations: push chunked by file
       for (const largeId of largeIds) {
-        if (job.cancelled) throw new Error("同步任务已取消");
+        if (job.cancelled) throw new Error(t("remote.jobCancelled"));
         const allFiles = collectConversationFileEntries(ctx.paths, [largeId]);
         const fileBatches = packIntoBatches(allFiles, maxBatchBytes);
         job.totalBatches += Math.max(0, fileBatches.length - 1);
 
         for (let fi = 0; fi < fileBatches.length; fi++) {
-          if (job.cancelled) throw new Error("同步任务已取消");
-          job.stage = `按文件分片推送大历史会话 (${fi + 1}/${fileBatches.length})...`;
+          if (job.cancelled) throw new Error(t("remote.jobCancelled"));
+          job.stage = t("remote.stagePushLargeChunk", { current: fi + 1, total: fileBatches.length });
           const zipBuf = createZipBuffer(
             fileBatches[fi].map((f) => ({ name: f.name, filePath: f.filePath }))
           );
@@ -796,8 +798,8 @@ export function createRemoteController(ctx) {
         job.completedItems += 1;
       }
 
-      if (job.cancelled) throw new Error("同步任务已取消");
-      job.stage = "远端单事务安全合并中...";
+      if (job.cancelled) throw new Error(t("remote.jobCancelled"));
+      job.stage = t("remote.stageMergeRemote");
       const commitResp = await remoteFetch(
         baseUrl,
         remoteToken,
@@ -815,7 +817,7 @@ export function createRemoteController(ctx) {
       );
       const { result } = await commitResp.json();
       job.status = "completed";
-      job.stage = "推送合并完成";
+      job.stage = t("remote.stagePushDone");
       job.result = result;
     } catch (err) {
       // Notify remote to clean up staging dir
@@ -860,7 +862,7 @@ export function createRemoteController(ctx) {
         if (method === "POST" && pathname === "/api/remote/host/refresh-token") {
           const body = await readJsonBody(req);
           if (!remoteServer) {
-            sendJson(res, 400, { error: "主机模式尚未开启" });
+            sendJson(res, 400, { error: t("remote.hostNotActive") });
             return true;
           }
           const ttlMinutes = Math.min(720, Math.max(5, Number(body.ttlMinutes || 60)));
@@ -871,7 +873,10 @@ export function createRemoteController(ctx) {
         }
         if (method === "POST" && pathname === "/api/remote/host/tunnel/start") {
           if (!remoteServer || !remotePort) {
-            sendJson(res, 400, { error: "请先开启远程同步主机模式，再拉起公网隧道" });
+            sendJson(res, 400, {
+              error: t("remote.hostNotActiveForTunnel"),
+              code: "REMOTE_HOST_NOT_ACTIVE",
+            });
             return true;
           }
           await tunnel.start(remotePort);
@@ -898,13 +903,13 @@ export function createRemoteController(ctx) {
           }
           const baseUrl = normalizeRemoteBaseUrl(rawUrl);
           if (!rawUrl || !remoteToken) {
-            sendJson(res, 400, { error: "请提供远端地址和配对令牌" });
+            sendJson(res, 400, { error: t("remote.missingUrlOrToken") });
             return true;
           }
           try {
             new URL(baseUrl);
           } catch {
-            sendJson(res, 400, { error: "远端地址格式无效，请检查是否填写了完整的 http(s)://IP:端口" });
+            sendJson(res, 400, { error: t("remote.invalidUrlFormat") });
             return true;
           }
 
@@ -957,12 +962,13 @@ export function createRemoteController(ctx) {
           const remoteToken = String(body.token || "").trim();
           const direction = body.direction === "push" ? "push" : "pull";
 
+          const jobLang = getLang();
           const jobId = `job_${crypto.randomBytes(6).toString("hex")}`;
           const job = {
             jobId,
             direction,
             status: "running",
-            stage: "初始化同步任务...",
+            stage: t("remote.stageInit"),
             completedBatches: 0,
             totalBatches: 1,
             completedItems: 0,
@@ -978,12 +984,14 @@ export function createRemoteController(ctx) {
           syncJobs.set(jobId, job);
 
           const runner = direction === "pull" ? runPullJob : runPushJob;
-          runner(job, { ...body, baseUrl, remoteToken }).catch((err) => {
-            job.status = job.cancelled ? "cancelled" : "failed";
-            job.stage = job.cancelled ? "已取消" : "同步失败";
-            job.error = err.message;
-            job.errorCode = err.code || "ERROR";
-            job.processes = err.processes || null;
+          runWithLang(jobLang, () => runner(job, { ...body, baseUrl, remoteToken })).catch((err) => {
+            runWithLang(jobLang, () => {
+              job.status = job.cancelled ? "cancelled" : "failed";
+              job.stage = job.cancelled ? t("remote.stageCancelled") : t("remote.stageFailed");
+              job.error = err.message;
+              job.errorCode = err.code || "ERROR";
+              job.processes = err.processes || null;
+            });
           });
 
           sendJson(res, 202, { ok: true, jobId });
@@ -995,7 +1003,7 @@ export function createRemoteController(ctx) {
           const jobId = decodeURIComponent(jobGetMatch[1]);
           const job = syncJobs.get(jobId);
           if (!job) {
-            sendJson(res, 404, { error: "任务不存在" });
+            sendJson(res, 404, { error: t("remote.jobNotFound") });
             return true;
           }
           sendJson(res, 200, job);
@@ -1007,7 +1015,7 @@ export function createRemoteController(ctx) {
           const jobId = decodeURIComponent(jobCancelMatch[1]);
           const job = syncJobs.get(jobId);
           if (!job) {
-            sendJson(res, 404, { error: "任务不存在" });
+            sendJson(res, 404, { error: t("remote.jobNotFound") });
             return true;
           }
           job.cancelled = true;

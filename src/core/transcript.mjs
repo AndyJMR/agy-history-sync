@@ -1,13 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isValidConversationId } from "./paths.mjs";
+import { t } from "./i18n.mjs";
 
 const MAX_CONTENT_CHARS = 8000;
 
 function truncateText(text, maxLen = MAX_CONTENT_CHARS) {
   if (typeof text !== "string") return "";
   if (text.length <= maxLen) return text;
-  return text.slice(0, maxLen) + `\n... (已截断，原长 ${text.length} 字符)`;
+  return text.slice(0, maxLen) + t("core.transcriptTruncated", { length: text.length });
 }
 
 function normalizeEntry(rawObj, lineIndex) {
@@ -101,7 +102,7 @@ function normalizeEntry(rawObj, lineIndex) {
  */
 export function readConversationTranscript(paths, conversationId, options = {}) {
   if (!isValidConversationId(conversationId)) {
-    throw new Error("无效的会话 ID");
+    throw new Error(t("core.invalidConversationId"));
   }
   const { offset = 0, limit = 100, includeTools = true } = options;
   const transcriptPath = path.join(

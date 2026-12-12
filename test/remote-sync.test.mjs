@@ -10,7 +10,12 @@ import {
   formatRemoteFetchError,
   rankLanIpv4Interfaces,
 } from "../src/server/routes-remote.mjs";
-import { findCloudflaredBinary } from "../src/server/tunnel.mjs";
+import {
+  diagnoseCloudflaredExit,
+  findCloudflaredBinary,
+  formatCloudflaredExitError,
+} from "../src/server/tunnel.mjs";
+import { MESSAGES } from "../src/web/i18n.js";
 import { listConversations } from "../src/core/db.mjs";
 
 async function jsonReq(baseUrl, endpoint, method = "GET", body = null) {
@@ -109,6 +114,49 @@ test("cloudflared 二进制探测：支持官方 Release 命名（如 cloudflare
     );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("cloudflared 退出错误诊断：识别 HTTP 429 限流与网络错误，返回结构化错误码并覆盖中英多语言词条", () => {
+  const rateLimitRaw =
+    "2026-12-12T07:17:50Z INF Requesting new quick Tunnel on trycloudflare.com...\n" +
+    "quick tunnel provisioning failed with status 429: [10000] Tunnelstore request failed\n";
+  const rateLimitDiag = diagnoseCloudflaredExit(1, rateLimitRaw);
+  assert.equal(rateLimitDiag.code, "CLOUDFLARED_RATE_LIMITED");
+  assert.equal(rateLimitDiag.meta.exitCode, 1);
+  assert.match(rateLimitDiag.meta.detail, /Tunnelstore request failed/);
+
+  const rateLimitMsg = formatCloudflaredExitError(1, rateLimitRaw);
+  assert.match(rateLimitMsg, /429/);
+  assert.match(rateLimitMsg, /限流/);
+  assert.match(rateLimitMsg, /Tunnelstore request failed/);
+
+  const netErrRaw =
+    "failed to request quick Tunnel: Post https://api.trycloudflare.com/tunnel: dial tcp: lookup api.trycloudflare.com: no such host";
+  const netErrDiag = diagnoseCloudflaredExit(1, netErrRaw);
+  assert.equal(netErrDiag.code, "CLOUDFLARED_NETWORK_ERROR");
+  assert.match(netErrDiag.meta.detail, /no such host/);
+  assert.match(netErrDiag.message, /无法连接 Cloudflare/);
+
+  const genericDiag = diagnoseCloudflaredExit(2, "unexpected failure");
+  assert.equal(genericDiag.code, "CLOUDFLARED_EXITED");
+  assert.equal(genericDiag.meta.exitCode, 2);
+  assert.equal(genericDiag.meta.detail, "unexpected failure");
+
+  const requiredKeys = [
+    "tunnelInstallGuideWin",
+    "tunnelInstallGuideMac",
+    "tunnelInstallGuideLinux",
+    "tunnelErrHostNotActive",
+    "tunnelErrTimeout",
+    "tunnelErrRateLimited",
+    "tunnelErrNetwork",
+    "tunnelErrExited",
+    "tunnelErrDetailSuffix",
+  ];
+  for (const key of requiredKeys) {
+    assert.ok(MESSAGES.en[key], `missing en i18n key: ${key}`);
+    assert.ok(MESSAGES.zh[key], `missing zh i18n key: ${key}`);
   }
 });
 

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { getDirStats, listFilesRecursive, safeResolveInside } from "./paths.mjs";
+import { t } from "./i18n.mjs";
 
 export const DEVICE_ONLY_USER_SETTINGS = new Set([
   "remoteControlHostname",
@@ -84,7 +85,7 @@ export function scanLocalMemoryModules(paths) {
   return {
     memory: {
       id: "memory",
-      title: "全局记忆与知识库",
+      title: t("core.memGroupGlobalMemory"),
       defaultChecked: true,
       geminiMd: { exists: geminiMdExists, size: geminiMdSize, path: paths.geminiMdPath },
       knowledge: {
@@ -96,7 +97,7 @@ export function scanLocalMemoryModules(paths) {
     },
     rulesSkills: {
       id: "rulesSkills",
-      title: "全局 Rules 与 Skills",
+      title: t("core.memGroupRulesSkills"),
       defaultChecked: false,
       rules: { exists: fs.existsSync(paths.rulesDir), files: rulesStats.files, bytes: rulesStats.bytes },
       skills: { exists: fs.existsSync(paths.skillsDir), files: skillsStats.files, bytes: skillsStats.bytes },
@@ -104,7 +105,7 @@ export function scanLocalMemoryModules(paths) {
     },
     mcpSettings: {
       id: "mcpSettings",
-      title: "MCP 与全局偏好",
+      title: t("core.memGroupMcpPrefs"),
       defaultChecked: false,
       defaultCollapsed: true,
       mcpConfig: { exists: mcpExists, path: mcpPath, serverCount: mcpServerNames.length, servers: mcpServerNames },

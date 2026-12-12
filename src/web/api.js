@@ -1,3 +1,5 @@
+import { getLang, t } from "./i18n.js";
+
 let onProcessBlockedHandler = null;
 
 export function setProcessBlockedHandler(fn) {
@@ -5,12 +7,17 @@ export function setProcessBlockedHandler(fn) {
 }
 
 export async function apiRequest(url, options = {}) {
+  const headers = new Headers(options.headers || {});
+  if (!headers.has("X-Agy-Lang")) {
+    headers.set("X-Agy-Lang", getLang());
+  }
+
   let resp;
   try {
-    resp = await fetch(url, options);
+    resp = await fetch(url, { ...options, headers });
   } catch (networkErr) {
     const err = new Error(
-      `无法连接到本地服务（${networkErr.message || "网络断开"}）。请确认 agy-sync-ui 控制台仍在运行，或刷新页面后重试。`
+      t("apiNetworkError", { detail: networkErr.message || t("apiNetworkDisconnected") })
     );
     err.code = "NETWORK_ERROR";
     throw err;
@@ -27,9 +34,10 @@ export async function apiRequest(url, options = {}) {
   }
 
   if (!resp.ok) {
-    const err = new Error(data?.error || `请求失败 (${resp.status})`);
+    const err = new Error(data?.error || t("apiRequestFailed", { status: resp.status }));
     err.status = resp.status;
     err.code = data?.code || "ERROR";
+    err.meta = data?.meta || null;
     err.processes = data?.processes || [];
     if (err.code === "ANTIGRAVITY_RUNNING" && onProcessBlockedHandler) {
       onProcessBlockedHandler(err.processes);

@@ -23,6 +23,7 @@ import {
   inspectImportSource,
 } from "../core/sync-engine.mjs";
 import { readJsonBody, readRawBody, sendError, sendJson } from "./http-utils.mjs";
+import { t } from "../core/i18n.mjs";
 
 export async function handleLocalApi(req, res, url, ctx) {
   const method = req.method;
@@ -212,7 +213,7 @@ export async function handleLocalApi(req, res, url, ctx) {
       const downloadId = decodeURIComponent(downloadMatch[1]);
       const entry = ctx.exportDownloads.get(downloadId);
       if (!entry || !fs.existsSync(entry.filePath)) {
-        return sendJson(res, 404, { error: "导出文件已过期或不存在，请重新生成" });
+        return sendJson(res, 404, { error: t("server.exportFileExpired") });
       }
       res.writeHead(200, {
         "Content-Type": "application/zip",
@@ -256,7 +257,7 @@ export async function handleLocalApi(req, res, url, ctx) {
     if (method === "POST" && pathname === "/api/import/upload") {
       const buf = await readRawBody(req, 500 * 1024 * 1024);
       if (buf.length === 0) {
-        return sendJson(res, 400, { error: "上传的 ZIP 文件为空" });
+        return sendJson(res, 400, { error: t("server.emptyZipUpload") });
       }
       const insp = inspectImportSource(buf, ctx.paths);
       const sessionId = ctx.importSessions.create(insp);
@@ -274,7 +275,7 @@ export async function handleLocalApi(req, res, url, ctx) {
     if (method === "POST" && pathname === "/api/import/local-dir") {
       const body = await readJsonBody(req);
       if (!body.path || !String(body.path).trim()) {
-        return sendJson(res, 400, { error: "请提供本地文件夹或 .zip 文件路径" });
+        return sendJson(res, 400, { error: t("server.missingImportPath") });
       }
       const cleanPath = String(body.path).trim().replace(/^["']|["']$/g, "");
       const insp = inspectImportSource(cleanPath, ctx.paths);
@@ -294,7 +295,7 @@ export async function handleLocalApi(req, res, url, ctx) {
       const body = await readJsonBody(req);
       const session = ctx.importSessions.get(body.sessionId);
       if (!session) {
-        return sendJson(res, 404, { error: "导入会话已过期或不存在，请重新加载导入包" });
+        return sendJson(res, 404, { error: t("server.importSessionExpired") });
       }
       const result = applyImportFromDir(
         session.workDir,

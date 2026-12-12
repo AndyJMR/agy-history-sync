@@ -11,6 +11,7 @@ import {
   safeResolveInside,
 } from "./paths.mjs";
 import { assertCanWrite } from "./process-guard.mjs";
+import { t } from "./i18n.mjs";
 import {
   expandWithDescendants,
   exportSelectedSummariesDb,
@@ -29,15 +30,15 @@ function isValidTrashId(trashId) {
 export function moveConversationsToTrash(paths, selectedIds, options = {}) {
   assertCanWrite(options);
   if (!Array.isArray(selectedIds) || selectedIds.length === 0) {
-    throw new Error("未选择任何要删除的会话");
+    throw new Error(t("core.noConversationsSelected"));
   }
   if (!fs.existsSync(paths.summariesDb)) {
-    throw new Error(`未找到索引数据库：${paths.summariesDb}`);
+    throw new Error(t("core.summariesDbNotFound", { path: paths.summariesDb }));
   }
 
   const expandedIds = expandWithDescendants(paths.summariesDb, selectedIds).filter(isValidConversationId);
   if (expandedIds.length === 0) {
-    throw new Error("未找到有效的会话 ID");
+    throw new Error(t("core.noValidConversationIds"));
   }
 
   const trashId = `trash_${formatTimestamp()}_${crypto.randomBytes(3).toString("hex")}`;
@@ -48,7 +49,7 @@ export function moveConversationsToTrash(paths, selectedIds, options = {}) {
   const actualIds = exportSelectedSummariesDb(paths.summariesDb, snapshotDbPath, expandedIds);
   if (actualIds.length === 0) {
     removePathSafe(itemDir);
-    throw new Error("所选会话在索引库中不存在");
+    throw new Error(t("core.selectedConversationsNotFound"));
   }
 
   const briefList = readSummariesBrief(snapshotDbPath);
@@ -165,15 +166,15 @@ export function listTrashItems(paths) {
 export function restoreTrashItem(paths, trashId, options = {}) {
   assertCanWrite(options);
   if (!isValidTrashId(trashId)) {
-    throw new Error("无效的回收站 ID");
+    throw new Error(t("core.invalidTrashId"));
   }
   const itemDir = safeResolveInside(paths.trashDir, trashId);
   if (!fs.existsSync(itemDir)) {
-    throw new Error(`回收站条目不存在：${trashId}`);
+    throw new Error(t("core.trashEntryNotFound", { id: trashId }));
   }
   const snapshotDbPath = path.join(itemDir, "snapshot.db");
   if (!fs.existsSync(snapshotDbPath)) {
-    throw new Error(`回收站快照损坏，缺少 snapshot.db：${trashId}`);
+    throw new Error(t("core.trashSnapshotCorrupted", { id: trashId }));
   }
 
   const metaPath = path.join(itemDir, "trash_meta.json");
@@ -221,11 +222,11 @@ export function restoreTrashItem(paths, trashId, options = {}) {
 
 export function purgeTrashItem(paths, trashId) {
   if (!isValidTrashId(trashId)) {
-    throw new Error("无效的回收站 ID");
+    throw new Error(t("core.invalidTrashId"));
   }
   const itemDir = safeResolveInside(paths.trashDir, trashId);
   if (!fs.existsSync(itemDir)) {
-    throw new Error(`回收站条目不存在：${trashId}`);
+    throw new Error(t("core.trashEntryNotFound", { id: trashId }));
   }
   const bytes = getDirStats(itemDir).bytes;
   removePathSafe(itemDir);

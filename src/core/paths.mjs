@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { t } from "./i18n.mjs";
 
 export const MIN_NODE_MAJOR = 22;
 export const MIN_NODE_MINOR = 5;
@@ -9,7 +10,11 @@ export function checkNodeVersion() {
   const [major, minor] = process.versions.node.split(".").map(Number);
   if (major < MIN_NODE_MAJOR || (major === MIN_NODE_MAJOR && minor < MIN_NODE_MINOR)) {
     throw new Error(
-      `当前 Node.js 版本为 v${process.versions.node}，需要 >= v${MIN_NODE_MAJOR}.${MIN_NODE_MINOR}（内置 node:sqlite）。`
+      t("core.nodeVersionTooOld", {
+        current: process.versions.node,
+        minMajor: MIN_NODE_MAJOR,
+        minMinor: MIN_NODE_MINOR,
+      })
     );
   }
 }
@@ -90,19 +95,19 @@ export function resolveDataPaths(overrides = {}) {
  */
 export function safeResolveInside(rootDir, relativePath) {
   if (typeof relativePath !== "string" || relativePath.length === 0) {
-    throw new Error("非法路径：路径不能为空");
+    throw new Error(t("core.invalidPathEmpty"));
   }
   if (relativePath.includes("\0")) {
-    throw new Error("非法路径：包含空字节");
+    throw new Error(t("core.invalidPathNullByte"));
   }
   const normalizedInput = relativePath.replace(/\\/g, "/");
   if (normalizedInput.startsWith("/") || /^[a-zA-Z]:/.test(normalizedInput)) {
-    throw new Error(`非法路径：不允许绝对路径 (${relativePath})`);
+    throw new Error(t("core.invalidPathAbsolute", { path: relativePath }));
   }
   const segments = normalizedInput.split("/");
   for (const seg of segments) {
     if (seg === "..") {
-      throw new Error(`非法路径：检测到目录穿越 (${relativePath})`);
+      throw new Error(t("core.invalidPathTraversal", { path: relativePath }));
     }
   }
   const absRoot = path.resolve(rootDir);
@@ -111,7 +116,7 @@ export function safeResolveInside(rootDir, relativePath) {
   if (rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel))) {
     return absTarget;
   }
-  throw new Error(`非法路径：目标越界 (${relativePath})`);
+  throw new Error(t("core.invalidPathEscape", { path: relativePath }));
 }
 
 export function isValidConversationId(id) {

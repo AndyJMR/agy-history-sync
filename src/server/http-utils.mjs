@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { safeResolveInside } from "../core/paths.mjs";
 import { AntigravityRunningError } from "../core/process-guard.mjs";
+import { t } from "../core/i18n.mjs";
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -33,10 +34,14 @@ export function sendError(res, err, fallbackStatus = 500) {
     });
   }
   const status = err?.statusCode || fallbackStatus;
-  return sendJson(res, status, {
+  const payload = {
     error: err?.message || String(err),
     code: err?.code || "ERROR",
-  });
+  };
+  if (err?.meta && typeof err.meta === "object") {
+    payload.meta = err.meta;
+  }
+  return sendJson(res, status, payload);
 }
 
 export function readRawBody(req, maxBytes = 500 * 1024 * 1024) {
@@ -50,7 +55,7 @@ export function readRawBody(req, maxBytes = 500 * 1024 * 1024) {
       total += chunk.length;
       if (total > maxBytes) {
         aborted = true;
-        const err = new Error(`请求体超过大小限制 (${maxBytes} bytes)`);
+        const err = new Error(t("server.bodyTooLarge", { max: maxBytes }));
         err.statusCode = 413;
         reject(err);
         req.destroy();
@@ -73,7 +78,7 @@ export async function readJsonBody(req, maxBytes = 10 * 1024 * 1024) {
   try {
     return JSON.parse(buf.toString("utf8"));
   } catch {
-    const err = new Error("请求体不是合法的 JSON 格式");
+    const err = new Error(t("server.invalidJsonBody"));
     err.statusCode = 400;
     throw err;
   }

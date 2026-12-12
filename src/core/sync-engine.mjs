@@ -10,6 +10,7 @@ import {
   removePathSafe,
 } from "./paths.mjs";
 import { assertCanWrite } from "./process-guard.mjs";
+import { t } from "./i18n.mjs";
 import { createZipBuffer, extractZipToDir, writeZipToFile } from "./zip.mjs";
 import {
   diffConversationLists,
@@ -184,11 +185,11 @@ export async function exportBundleToZipFile(paths, outZipPath, options = {}) {
 export function exportBundleToDir(paths, outDir, options = {}) {
   const { conversationIds = null, modules = {} } = options;
   if (!fs.existsSync(paths.summariesDb)) {
-    throw new Error(`未找到索引数据库：${paths.summariesDb}`);
+    throw new Error(t("core.summariesDbNotFound", { path: paths.summariesDb }));
   }
   const absOut = path.resolve(outDir);
   if (fs.existsSync(absOut) && fs.readdirSync(absOut).length > 0) {
-    throw new Error(`导出目标目录已存在且非空：${absOut}`);
+    throw new Error(t("core.exportDirNotEmpty", { path: absOut }));
   }
   fs.mkdirSync(absOut, { recursive: true });
 
@@ -277,7 +278,7 @@ export function inspectImportSource(source, localPaths) {
   } else if (typeof source === "string") {
     const abs = path.resolve(source);
     if (!fs.existsSync(abs)) {
-      throw new Error(`导入路径不存在：${abs}`);
+      throw new Error(t("core.importPathNotFound", { path: abs }));
     }
     if (fs.statSync(abs).isFile() && abs.toLowerCase().endsWith(".zip")) {
       workDir = makeTempDir("agy_imp_zip_");
@@ -286,10 +287,10 @@ export function inspectImportSource(source, localPaths) {
     } else if (fs.statSync(abs).isDirectory()) {
       workDir = abs;
     } else {
-      throw new Error(`不支持的导入来源格式：${abs}`);
+      throw new Error(t("core.unsupportedImportFormat", { path: abs }));
     }
   } else {
-    throw new Error("无效的导入来源");
+    throw new Error(t("core.invalidImportSource"));
   }
 
   const srcSummariesDb = path.join(workDir, "conversation_summaries.db");
@@ -299,7 +300,7 @@ export function inspectImportSource(source, localPaths) {
 
   if (!hasSummariesDb && !hasExtras) {
     if (isTemp) removePathSafe(workDir);
-    throw new Error("导入包中未找到 conversation_summaries.db 或 extras/ 目录");
+    throw new Error(t("core.importMissingDbOrExtras"));
   }
 
   let meta = null;
@@ -423,7 +424,7 @@ export function applyImportFromDir(sourceDir, localPaths, plan = {}, options = {
 
   if (hasSummariesDb && !fs.existsSync(localPaths.summariesDb)) {
     throw new Error(
-      `目标电脑未找到 ${localPaths.summariesDb}。请先在目标电脑安装并启动一次 Antigravity 初始化目录，退出后再运行。`
+      t("core.targetSummariesDbNotFound", { path: localPaths.summariesDb })
     );
   }
 

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import { safeResolveInside } from "./paths.mjs";
+import { t } from "./i18n.mjs";
 
 const CRC32_TABLE = new Uint32Array(256);
 for (let i = 0; i < 256; i++) {
@@ -37,11 +38,11 @@ function dateToDosTimeDate(date = new Date()) {
 function normalizeZipEntryName(name) {
   const cleaned = String(name).replace(/\\/g, "/").replace(/^\/+/, "");
   if (!cleaned || cleaned.includes("\0")) {
-    throw new Error(`非法 ZIP 条目名: ${name}`);
+    throw new Error(t("core.zipInvalidEntryName", { name }));
   }
   for (const seg of cleaned.split("/")) {
     if (seg === "..") {
-      throw new Error(`非法 ZIP 条目名（路径穿越）: ${name}`);
+      throw new Error(t("core.zipInvalidEntryTraversal", { name }));
     }
   }
   return cleaned;
@@ -326,11 +327,11 @@ export function readZipEntries(input, options = {}) {
   const { maxEntries = 50000, maxTotalBytes = 1024 * 1024 * 1024 } = options;
   const buf = typeof input === "string" ? fs.readFileSync(input) : Buffer.from(input);
   if (buf.length < 22) {
-    throw new Error("无效的 ZIP 文件：文件过小");
+    throw new Error(t("core.zipTooSmall"));
   }
   const eocdOffset = findEocdOffset(buf);
   if (eocdOffset < 0) {
-    throw new Error("无效的 ZIP 文件：未找到 End of Central Directory 签名");
+    throw new Error(t("core.zipMissingEocd"));
   }
 
   const entryCount = buf.readUInt16LE(eocdOffset + 10);
@@ -338,10 +339,10 @@ export function readZipEntries(input, options = {}) {
   const cdOffset = buf.readUInt32LE(eocdOffset + 16);
 
   if (entryCount > maxEntries) {
-    throw new Error(`ZIP 条目数超限 (${entryCount} > ${maxEntries})`);
+    throw new Error(t("core.zipTooManyEntries", { count: entryCount, max: maxEntries }));
   }
   if (cdOffset + cdSize > buf.length) {
-    throw new Error("无效的 ZIP 文件：Central Directory 越界");
+    throw new Error(t("core.zipCdOutOfBounds"));
   }
 
   const entries = [];
@@ -350,7 +351,7 @@ export function readZipEntries(input, options = {}) {
 
   for (let i = 0; i < entryCount; i++) {
     if (cursor + 46 > buf.length || buf.readUInt32LE(cursor) !== 0x02014b50) {
-      throw new Error("无效的 ZIP 文件：Central Directory 头损坏");
+      throw new Error(t("core.zipCdHeaderCorrupt"));
     }
     const method = buf.readUInt16LE(cursor + 10);
     const expectedCrc = buf.readUInt32LE(cursor + 16);
@@ -365,17 +366,17 @@ export function readZipEntries(input, options = {}) {
     const isDirectory = rawName.endsWith("/");
     // Validate against path traversal
     if (rawName.includes("\0") || rawName.startsWith("/") || /^[a-zA-Z]:/.test(rawName)) {
-      throw new Error(`ZIP 包含非法路径：${rawName}`);
+      throw new Error(t("core.zipIllegalPath", { name: rawName }));
     }
     for (const seg of rawName.replace(/\\/g, "/").split("/")) {
       if (seg === "..") {
-        throw new Error(`ZIP 包含路径穿越攻击：${rawName}`);
+        throw new Error(t("core.zipPathTraversal", { name: rawName }));
       }
     }
 
     totalUncompressed += uncompressedSize;
     if (totalUncompressed > maxTotalBytes) {
-      throw new Error(`ZIP 解压总大小超过安全限制 (${maxTotalBytes} bytes)`);
+      throw new Error(t("core.zipTotalSizeExceeded", { max: maxTotalBytes }));
     }
 
     entries.push({
@@ -388,14 +389,14 @@ export function readZipEntries(input, options = {}) {
       readData() {
         if (isDirectory) return Buffer.alloc(0);
         if (localHeaderOffset + 30 > buf.length || buf.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
-          throw new Error(`ZIP 条目本地头损坏：${rawName}`);
+          throw new Error(t("core.zipLocalHeaderCorrupt", { name: rawName }));
         }
         const lfNameLen = buf.readUInt16LE(localHeaderOffset + 26);
         const lfExtraLen = buf.readUInt16LE(localHeaderOffset + 28);
         const dataStart = localHeaderOffset + 30 + lfNameLen + lfExtraLen;
         const dataEnd = dataStart + compressedSize;
         if (dataEnd > buf.length) {
-          throw new Error(`ZIP 条目数据越界：${rawName}`);
+          throw new Error(t("core.zipEntryDataOutOfBounds", { name: rawName }));
         }
         const compressed = buf.subarray(dataStart, dataEnd);
         let data;
@@ -404,14 +405,14 @@ export function readZipEntries(input, options = {}) {
         } else if (method === 8) {
           data = zlib.inflateRawSync(compressed);
         } else {
-          throw new Error(`不支持的 ZIP 压缩方式 (${method})：${rawName}`);
+          throw new Error(t("core.zipUnsupportedMethod", { method, name: rawName }));
         }
         if (data.length !== uncompressedSize) {
-          throw new Error(`ZIP 条目解压长度不匹配：${rawName}`);
+          throw new Error(t("core.zipLengthMismatch", { name: rawName }));
         }
         const actualCrc = crc32(data);
         if (actualCrc !== expectedCrc) {
-          throw new Error(`ZIP 条目 CRC32 校验失败：${rawName}`);
+          throw new Error(t("core.zipCrcMismatch", { name: rawName }));
         }
         return data;
       },

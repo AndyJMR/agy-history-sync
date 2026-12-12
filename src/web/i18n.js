@@ -26,6 +26,10 @@ export const MESSAGES = {
     processClosedToast: "Antigravity is closed. Safe to perform write operations.",
     processDetectedRunningToast: "Detected running process: {processes}",
     statusFetchFailed: "Failed to load status: {error}",
+    apiNetworkError:
+      "Unable to connect to local service ({detail}). Make sure the agy-sync-ui console is still running, or refresh the page and retry.",
+    apiNetworkDisconnected: "network disconnected",
+    apiRequestFailed: "Request failed ({status})",
 
     // View titles
     titleConversations: "Conversation History",
@@ -218,6 +222,20 @@ export const MESSAGES = {
     btnStartTunnel: "Start Public Tunnel",
     btnStartingTunnel: "Starting tunnel...",
     tunnelDetected: "Detected cloudflared: <code>{path}</code>",
+    tunnelInstallGuideWin:
+      "cloudflared not detected. Install via `winget install Cloudflare.cloudflared`, or place cloudflared.exe (or cloudflared-windows-amd64.exe) in the tool root directory.",
+    tunnelInstallGuideMac:
+      "cloudflared not detected. Install via `brew install cloudflared`, or place the cloudflared binary in the tool root directory.",
+    tunnelInstallGuideLinux:
+      "cloudflared not detected. Please install cloudflared or place the binary in the tool root directory.",
+    tunnelErrHostNotActive: "Please start Remote Host Mode before starting the public tunnel.",
+    tunnelErrTimeout: "Timed out waiting for cloudflared to allocate a temporary public URL ({seconds}s).",
+    tunnelErrRateLimited:
+      "Cloudflare temporary tunnel rate-limited (HTTP 429): too many requests from your current egress IP or shared proxy node. Try switching proxy nodes, temporarily disabling a shared proxy for direct connection, retrying later, or connecting via LAN / Tailscale.",
+    tunnelErrNetwork:
+      "Unable to reach Cloudflare tunnel service. Please check your network or proxy settings.",
+    tunnelErrExited: "cloudflared exited unexpectedly (code={exitCode}).",
+    tunnelErrDetailSuffix: " (Details: {detail})",
     hostOffEmpty: "Host mode is off. Click 'Start Host Mode' to generate a temporary pairing token.",
     hostStartedToast: "Remote host mode started",
     hostStoppedToast: "Remote host mode stopped",
@@ -331,6 +349,10 @@ export const MESSAGES = {
     processClosedToast: "已确认 Antigravity 完全退出，可安全执行写入操作",
     processDetectedRunningToast: "检测到运行中进程：{processes}",
     statusFetchFailed: "获取状态失败：{error}",
+    apiNetworkError:
+      "无法连接到本地服务（{detail}）。请确认 agy-sync-ui 控制台仍在运行，或刷新页面后重试。",
+    apiNetworkDisconnected: "网络断开",
+    apiRequestFailed: "请求失败 ({status})",
 
     titleConversations: "历史会话管理",
     titleExportImport: "选择性导出与导入",
@@ -514,6 +536,19 @@ export const MESSAGES = {
     btnStartTunnel: "一键拉起临时公网地址",
     btnStartingTunnel: "正在拉起隧道...",
     tunnelDetected: "已检测到 cloudflared：<code>{path}</code>",
+    tunnelInstallGuideWin:
+      "未检测到 cloudflared。可通过 winget install Cloudflare.cloudflared 安装，或下载 cloudflared.exe / cloudflared-windows-amd64.exe 放置到本工具根目录。",
+    tunnelInstallGuideMac:
+      "未检测到 cloudflared。可通过 brew install cloudflared 安装，或将可执行文件放置到本工具根目录。",
+    tunnelInstallGuideLinux:
+      "未检测到 cloudflared。请安装 cloudflared 或将其放置到本工具根目录。",
+    tunnelErrHostNotActive: "请先开启远程同步主机模式，再拉起公网隧道。",
+    tunnelErrTimeout: "等待 cloudflared 分配临时公网地址超时（{seconds}秒）。",
+    tunnelErrRateLimited:
+      "Cloudflare 临时隧道限流 (HTTP 429)：当前出口 IP 请求过于频繁或共享代理节点被 Cloudflare 限流。请尝试切换代理节点、临时关闭公共代理改用直连、稍后重试，或使用局域网 / Tailscale 等组网地址直连。",
+    tunnelErrNetwork: "无法连接 Cloudflare 临时隧道服务，请检查当前网络或代理设置。",
+    tunnelErrExited: "cloudflared 提前退出 (code={exitCode})。",
+    tunnelErrDetailSuffix: "（原始信息：{detail}）",
     hostOffEmpty: "主机模式当前已关闭。点击右上角「开启主机模式」生成临时配对令牌。",
     hostStartedToast: "远程同步主机模式已开启",
     hostStoppedToast: "远程同步主机模式已关闭",
