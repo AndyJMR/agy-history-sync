@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
@@ -110,4 +111,14 @@ test("CLI 入口支持 --lang en / --lang zh 切换帮助输出语言", () => {
     encoding: "utf8",
   });
   assert.match(uiZh, /用法：/);
+});
+
+test("前端静态翻译不会将已加载的 sidebar-agy-dir 覆盖回 Loading...", () => {
+  const indexHtml = fs.readFileSync(path.join(REPO_ROOT, "src/web/index.html"), "utf8");
+  const sidebarDirMatch = indexHtml.match(/<[^>]*id="sidebar-agy-dir"[^>]*>/);
+  assert.ok(sidebarDirMatch, "应存在 #sidebar-agy-dir 元素");
+  assert.doesNotMatch(sidebarDirMatch[0], /\bdata-i18n=/, "#sidebar-agy-dir 不应绑定 data-i18n 以免切换语言被覆盖回 Loading...");
+
+  const appJs = fs.readFileSync(path.join(REPO_ROOT, "src/web/app.js"), "utf8");
+  assert.match(appJs, /updateSidebarDirUI\(appState\.status\)/);
 });

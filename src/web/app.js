@@ -112,6 +112,12 @@ function openSettingsModal() {
   };
 }
 
+function updateSidebarDirUI(status) {
+  const dirEl = document.getElementById("sidebar-agy-dir");
+  if (!dirEl) return;
+  dirEl.textContent = status?.paths?.agyDir || t("loading");
+}
+
 function updateProcessIndicatorUI(status) {
   if (!status) return;
   const dot = document.getElementById("process-dot");
@@ -135,7 +141,7 @@ export async function refreshStatus() {
     if (verEl && status.version) {
       verEl.textContent = `v${status.version}`;
     }
-    document.getElementById("sidebar-agy-dir").textContent = status.paths.agyDir;
+    updateSidebarDirUI(status);
     document.getElementById("badge-conversations").textContent = String(status.counts.conversations);
     document.getElementById("badge-trash").textContent = String(status.counts.trash);
     updateProcessIndicatorUI(status);
@@ -222,6 +228,7 @@ function applyTheme(theme) {
 }
 
 applyStaticTranslations();
+updateSidebarDirUI(appState.status);
 applyTheme(localStorage.getItem(THEME_KEY) || "light");
 
 document.getElementById("btn-toggle-theme").onclick = () => {
@@ -236,6 +243,7 @@ document.getElementById("btn-toggle-lang").onclick = async () => {
   document.getElementById("page-title").textContent = t(
     VIEW_TITLE_KEYS[appState.currentView] || "titleConversations"
   );
+  updateSidebarDirUI(appState.status);
   updateProcessIndicatorUI(appState.status);
   await renderCurrentView();
 };

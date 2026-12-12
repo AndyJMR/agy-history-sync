@@ -17,7 +17,9 @@ export async function openTranscriptDrawer(conv) {
   currentDrawerConv = conv;
   const backdrop = document.getElementById("drawer-backdrop");
   const drawer = document.getElementById("transcript-drawer");
-  document.getElementById("drawer-title").textContent = conv.title || conv.conversation_id;
+  const titleEl = document.getElementById("drawer-title");
+  titleEl.removeAttribute("data-i18n");
+  titleEl.textContent = conv.title || conv.conversation_id;
   document.getElementById("drawer-meta").textContent = t("drawerMeta", {
     project: conv.projectName || "",
     steps: conv.step_count,
@@ -31,6 +33,9 @@ export async function openTranscriptDrawer(conv) {
 function closeDrawer() {
   document.getElementById("drawer-backdrop").classList.add("hidden");
   document.getElementById("transcript-drawer").classList.add("hidden");
+  const titleEl = document.getElementById("drawer-title");
+  titleEl.setAttribute("data-i18n", "drawerDefaultTitle");
+  titleEl.textContent = t("drawerDefaultTitle");
   currentDrawerConv = null;
 }
 
