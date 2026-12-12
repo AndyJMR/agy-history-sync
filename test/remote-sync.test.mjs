@@ -4,7 +4,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { createSandboxEnv, seedConversation } from "./helpers/sandbox.mjs";
 import { createAppServer } from "../src/server/index.mjs";
-import { createRemoteController } from "../src/server/routes-remote.mjs";
+import {
+  createRemoteController,
+  formatRemoteFetchError,
+  rankLanIpv4Interfaces,
+} from "../src/server/routes-remote.mjs";
 import { listConversations } from "../src/core/db.mjs";
 
 async function jsonReq(baseUrl, endpoint, method = "GET", body = null) {
@@ -28,6 +32,49 @@ async function waitForJob(baseUrl, jobId, timeoutMs = 15000) {
   }
   throw new Error("等待同步任务超时");
 }
+
+test("局域网网卡排序：过滤优先物理 LAN 与 VPN，将 Docker/WSL/代理虚拟网卡排到末尾", () => {
+  const ranked = rankLanIpv4Interfaces({
+    "br-9f8e7d6c": [{ family: "IPv4", internal: false, address: "172.18.0.1" }],
+    docker0: [{ family: "IPv4", internal: false, address: "172.17.0.1" }],
+    "vEthernet (WSL)": [{ family: "IPv4", internal: false, address: "172.24.112.1" }],
+    utun4: [{ family: "IPv4", internal: false, address: "198.18.0.1" }],
+    en3: [{ family: "IPv4", internal: false, address: "169.254.12.34" }],
+    tailscale0: [{ family: "IPv4", internal: false, address: "100.88.12.34" }],
+    "Wi-Fi": [{ family: "IPv4", internal: false, address: "192.168.1.88" }],
+    lo0: [{ family: "IPv4", internal: true, address: "127.0.0.1" }],
+  });
+
+  assert.equal(ranked[0].ip, "192.168.1.88");
+  assert.equal(ranked[0].kind, "lan");
+  assert.equal(ranked[0].recommended, true);
+  assert.equal(ranked[1].ip, "100.88.12.34");
+  assert.equal(ranked[1].kind, "vpn");
+
+  const dockerEntry = ranked.find((x) => x.ip === "172.18.0.1");
+  assert.equal(dockerEntry.kind, "virtual");
+  assert.equal(dockerEntry.recommended, false);
+
+  const proxyEntry = ranked.find((x) => x.ip === "198.18.0.1");
+  assert.equal(proxyEntry.kind, "virtual");
+
+  assert.equal(ranked[ranked.length - 1].ip, "169.254.12.34");
+  assert.equal(ranked[ranked.length - 1].kind, "link-local");
+});
+
+test("远端网络错误诊断：展开 fetch failed 底层 cause 并提示 172.18.0.1 等虚拟网卡 IP", () => {
+  const cause = Object.assign(new Error("connect ETIMEDOUT 172.18.0.1:37521"), {
+    code: "ETIMEDOUT",
+  });
+  const fetchErr = new TypeError("fetch failed", { cause });
+
+  const formatted = formatRemoteFetchError(fetchErr, "http://172.18.0.1:37521");
+  assert.equal(formatted.statusCode, 502);
+  assert.equal(formatted.code, "ETIMEDOUT");
+  assert.match(formatted.message, /ETIMEDOUT/);
+  assert.match(formatted.message, /172\.18\.0\.1/);
+  assert.match(formatted.message, /Docker|WSL|虚拟网卡/);
+});
 
 test("远程同步：双端口隔离、无效 Token 拦截、多批次拉取（含大单会话按文件分片）与推送合并", async () => {
   const hostEnv = createSandboxEnv("agy_rem_host_");

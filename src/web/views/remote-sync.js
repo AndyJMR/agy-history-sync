@@ -30,8 +30,24 @@ export async function renderRemoteSyncView(container, appState, helpers) {
   }
 }
 
+function renderLanKindBadge(kind) {
+  if (kind === "lan") return `<span class="tag tag-new">${escapeHtml(t("lanKindLan"))}</span>`;
+  if (kind === "vpn") return `<span class="tag tag-info">${escapeHtml(t("lanKindVpn"))}</span>`;
+  if (kind === "virtual") return `<span class="tag tag-update">${escapeHtml(t("lanKindVirtual"))}</span>`;
+  if (kind === "link-local") return `<span class="tag tag-same">${escapeHtml(t("lanKindLinkLocal"))}</span>`;
+  return `<span class="tag tag-same">${escapeHtml(t("lanKindOther"))}</span>`;
+}
+
 async function renderHostTab(body, helpers) {
   const status = await apiGet("/api/remote/host/status");
+  const lanAddresses =
+    Array.isArray(status.lanAddresses) && status.lanAddresses.length > 0
+      ? status.lanAddresses
+      : (status.lanUrls || []).map((url) => ({ url, interfaceName: "", kind: "other" }));
+  const primaryIsVirtual =
+    !status.tunnel?.publicUrl &&
+    lanAddresses.length > 0 &&
+    (lanAddresses[0].kind === "virtual" || lanAddresses[0].kind === "link-local");
 
   body.innerHTML = `
     <div class="card">
@@ -66,14 +82,31 @@ async function renderHostTab(body, helpers) {
             <div class="muted" style="margin-top:8px">
               ${t("hostMeta", { time: formatTime(status.expiresAt), port: status.remotePort })}
             </div>
+            ${
+              primaryIsVirtual
+                ? `<div class="muted" style="margin-top:8px;color:var(--warning-text)">${escapeHtml(t("lanVirtualOnlyWarn"))}</div>`
+                : ""
+            }
           </div>
 
           <div class="card" style="margin:0;background:var(--bg)">
             <div class="muted">${escapeHtml(t("lanLabel"))}</div>
-            <div style="margin:8px 0;display:flex;flex-direction:column;gap:4px">
+            <div style="margin:8px 0;display:flex;flex-direction:column;gap:6px">
               ${
-                status.lanUrls.length > 0
-                  ? status.lanUrls.map((u) => `<div class="code-box">${escapeHtml(u)}</div>`).join("")
+                lanAddresses.length > 0
+                  ? lanAddresses
+                      .map(
+                        (addr) => `
+                    <div class="code-box" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0">
+                        <span>${escapeHtml(addr.url)}</span>
+                        ${renderLanKindBadge(addr.kind)}
+                        ${addr.interfaceName ? `<span class="muted">${escapeHtml(addr.interfaceName)}</span>` : ""}
+                      </div>
+                      <button class="btn btn-outline btn-sm btn-copy-lan-cred" data-url="${escapeHtml(addr.url)}">${escapeHtml(t("btnCopyAddrCred"))}</button>
+                    </div>`
+                      )
+                      .join("")
                   : `<div class="code-box">${escapeHtml(status.localUrl || "")}</div>`
               }
             </div>
@@ -147,6 +180,15 @@ async function renderHostTab(body, helpers) {
     };
   }
 
+  body.querySelectorAll(".btn-copy-lan-cred").forEach((btn) => {
+    btn.onclick = async () => {
+      const addrUrl = btn.dataset.url;
+      if (!addrUrl || !status.token) return;
+      await navigator.clipboard.writeText(`${addrUrl}|${status.token}`);
+      helpers.showToast(t("credCopiedToast"), "success");
+    };
+  });
+
   const startTunnelBtn = document.getElementById("btn-start-tunnel");
   if (startTunnelBtn) {
     startTunnelBtn.onclick = async () => {
@@ -186,6 +228,7 @@ function renderClientTab(body, helpers) {
         <div style="display:flex;justify-content:flex-end">
           <button class="btn btn-primary" id="btn-rem-connect">${escapeHtml(t("btnConnectDiff"))}</button>
         </div>
+        <div id="rem-connect-error"></div>
       </div>
     </div>
 
@@ -193,18 +236,32 @@ function renderClientTab(body, helpers) {
     <div id="rem-diff-area"></div>
   `;
 
-  document.getElementById("rem-cred-paste").addEventListener("input", (e) => {
-    const val = e.target.value.trim();
+  const applySplitCredential = (rawVal) => {
+    const val = String(rawVal || "").trim();
     const sep = val.indexOf("|");
     if (sep > 0) {
       document.getElementById("rem-url").value = val.slice(0, sep).trim();
       document.getElementById("rem-token").value = val.slice(sep + 1).trim();
+      return true;
     }
+    return false;
+  };
+
+  document.getElementById("rem-cred-paste").addEventListener("input", (e) => {
+    applySplitCredential(e.target.value);
+  });
+
+  document.getElementById("rem-url").addEventListener("input", (e) => {
+    applySplitCredential(e.target.value);
   });
 
   document.getElementById("btn-rem-connect").onclick = async () => {
+    const rawUrlInput = document.getElementById("rem-url").value.trim();
+    applySplitCredential(rawUrlInput);
     const url = document.getElementById("rem-url").value.trim();
     const token = document.getElementById("rem-token").value.trim();
+    const errBox = document.getElementById("rem-connect-error");
+    errBox.innerHTML = "";
     if (!url || !token) {
       helpers.showToast(t("warnMissingConn"), "warning");
       return;
@@ -214,10 +271,15 @@ function renderClientTab(body, helpers) {
     btn.textContent = t("btnConnecting");
     try {
       const data = await apiPost("/api/remote/client/connect", { url, token });
-      remoteConn = { url, token, data };
+      remoteConn = { url: data.remote?.url || url, token, data };
       renderRemoteDiff(document.getElementById("rem-diff-area"), helpers);
       helpers.showToast(t("connectedToast", { host: data.remote.hostname }), "success");
     } catch (err) {
+      errBox.innerHTML = `
+        <div class="code-box" style="color:var(--danger-text);background:var(--danger-bg);border-color:var(--danger-border);font-family:inherit">
+          <b>${escapeHtml(t("connectErrorTitle"))}：</b>${escapeHtml(err.message)}
+        </div>
+      `;
       helpers.showToast(t("connectFailedToast", { error: err.message }), "error");
     } finally {
       btn.disabled = false;

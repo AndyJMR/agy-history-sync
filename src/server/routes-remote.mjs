@@ -25,18 +25,168 @@ import { CloudflaredTunnelManager } from "./tunnel.mjs";
 const DEFAULT_MAX_BATCH_BYTES = 25 * 1024 * 1024; // 25 MB per HTTP batch (safe under CF 100 MB limit)
 const DEFAULT_LARGE_CONV_BYTES = 60 * 1024 * 1024; // 60 MB threshold to switch to per-file chunking
 
-function getLanIpv4Addresses() {
-  const ifaces = os.networkInterfaces();
-  const result = [];
-  for (const list of Object.values(ifaces)) {
-    if (!list) continue;
+const VIRTUAL_IFACE_RE =
+  /(docker|veth|virbr|vmnet|vboxnet|vmware|virtualbox|vethernet|hyper-v|default switch|\bwsl\b|podman|cni\d*|flannel|calico|cilium|multipass|parallels|orbstack|colima|lima|loopback|npcap|clash|mihomo|sing-box|surge|flclash|v2ray|xray|nekoray|shadowsocks|^br-[0-9a-f]+|^bridge\d*|^awdl\d*|^llw\d*|^anpi\d*|^ap\d*|^dummy\d*)/i;
+
+const VPN_IFACE_RE =
+  /(tailscale|zerotier|^zt[a-z0-9]*|wireguard|^wg\d*|^utun\d*|^tun\d*|^tap\d*|^ppp\d*|wintun|nordlynx|mullvad|openvpn)/i;
+
+const PHYSICAL_LAN_IFACE_RE =
+  /(^en\d+$|^eth\d*|^wlan\d*|^wlp|^enp|^eno|^ens|^wlx|wi-fi|wifi|wlan|ethernet|以太网|无线|本地连接)/i;
+
+function parseIpv4Octets(ip) {
+  const parts = String(ip || "").split(".");
+  if (parts.length !== 4) return null;
+  const nums = parts.map((p) => Number(p));
+  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+  return nums;
+}
+
+function isLinkLocalIpv4(octets) {
+  return octets && octets[0] === 169 && octets[1] === 254;
+}
+
+function isBenchmarkProxyIpv4(octets) {
+  // 198.18.0.0/15 is widely used by local proxy TUN (Clash / Mihomo / Surge Fake-IP)
+  return octets && octets[0] === 198 && (octets[1] === 18 || octets[1] === 19);
+}
+
+function isCgnatVpnIpv4(octets) {
+  // 100.64.0.0/10 (Tailscale, etc.)
+  return octets && octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127;
+}
+
+function isPrivate172Ipv4(octets) {
+  // 172.16.0.0/12 (frequently used by Docker bridges & WSL2 virtual switches)
+  return octets && octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31;
+}
+
+function isPrivate192Ipv4(octets) {
+  return octets && octets[0] === 192 && octets[1] === 168;
+}
+
+function isPrivate10Ipv4(octets) {
+  return octets && octets[0] === 10;
+}
+
+export function classifyIpv4Interface(interfaceName, ip) {
+  const name = String(interfaceName || "");
+  const octets = parseIpv4Octets(ip);
+
+  if (isLinkLocalIpv4(octets)) {
+    return { kind: "link-local", score: 1 };
+  }
+  if (VIRTUAL_IFACE_RE.test(name) || isBenchmarkProxyIpv4(octets)) {
+    return { kind: "virtual", score: 10 };
+  }
+  if (isCgnatVpnIpv4(octets) || VPN_IFACE_RE.test(name)) {
+    return { kind: "vpn", score: isCgnatVpnIpv4(octets) ? 72 : 68 };
+  }
+
+  const isPhysicalName = PHYSICAL_LAN_IFACE_RE.test(name);
+  if (isPhysicalName) {
+    if (isPrivate192Ipv4(octets)) return { kind: "lan", score: 100 };
+    if (isPrivate10Ipv4(octets)) return { kind: "lan", score: 95 };
+    if (isPrivate172Ipv4(octets)) return { kind: "lan", score: 88 };
+    return { kind: "lan", score: 85 };
+  }
+
+  if (isPrivate192Ipv4(octets)) return { kind: "lan", score: 82 };
+  if (isPrivate10Ipv4(octets)) return { kind: "lan", score: 78 };
+  if (isPrivate172Ipv4(octets)) return { kind: "other", score: 50 };
+  return { kind: "other", score: 60 };
+}
+
+export function rankLanIpv4Interfaces(ifacesMap = os.networkInterfaces()) {
+  const byIp = new Map();
+  for (const [interfaceName, list] of Object.entries(ifacesMap || {})) {
+    if (!Array.isArray(list)) continue;
     for (const item of list) {
-      if (item.family === "IPv4" && !item.internal) {
-        result.push(item.address);
+      if ((item.family === "IPv4" || item.family === 4) && !item.internal && item.address) {
+        const { kind, score } = classifyIpv4Interface(interfaceName, item.address);
+        const existing = byIp.get(item.address);
+        if (!existing || score > existing.score) {
+          byIp.set(item.address, {
+            ip: item.address,
+            interfaceName,
+            kind,
+            score,
+          });
+        }
       }
     }
   }
-  return result;
+
+  const ranked = [...byIp.values()].sort((a, b) => b.score - a.score || a.ip.localeCompare(b.ip));
+  return ranked.map((entry, idx) => ({
+    ip: entry.ip,
+    interfaceName: entry.interfaceName,
+    kind: entry.kind,
+    recommended: idx === 0 && entry.kind !== "virtual" && entry.kind !== "link-local",
+  }));
+}
+
+function isLikelyVirtualOrLocalOnlyHost(hostname) {
+  const octets = parseIpv4Octets(hostname);
+  return Boolean(isPrivate172Ipv4(octets) || isBenchmarkProxyIpv4(octets) || isLinkLocalIpv4(octets));
+}
+
+function extractNetworkCause(err) {
+  let cur = err;
+  let depth = 0;
+  while (cur && depth < 6) {
+    if (Array.isArray(cur.errors) && cur.errors.length > 0) {
+      cur = cur.errors[0];
+      depth += 1;
+      continue;
+    }
+    if (cur.cause) {
+      cur = cur.cause;
+      depth += 1;
+      continue;
+    }
+    break;
+  }
+  return cur && cur !== err ? cur : null;
+}
+
+export function formatRemoteFetchError(err, baseUrl) {
+  const cause = extractNetworkCause(err);
+  const code = cause?.code || err?.code || (err?.name === "TimeoutError" || err?.name === "AbortError" ? "ETIMEDOUT" : "");
+  let hostname = "";
+  let port = "";
+  try {
+    const parsed = new URL(baseUrl);
+    hostname = parsed.hostname;
+    port = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
+  } catch {
+    // ignore
+  }
+
+  let message;
+  if (code === "ECONNREFUSED") {
+    message = `无法连接到 ${baseUrl}（连接被拒绝 ECONNREFUSED）。请确认远端已开启主机模式、端口正确且防火墙未拦截。`;
+  } else if (code === "ETIMEDOUT" || code === "UND_ERR_CONNECT_TIMEOUT" || code === "ABORT_ERR") {
+    message = `连接 ${baseUrl} 超时（${code}）。请确认两台电脑在同一局域网（或已连接 Tailscale / 公网隧道），并检查远端防火墙是否放行端口 ${port || "37521"}。`;
+  } else if (code === "EHOSTUNREACH" || code === "ENETUNREACH") {
+    message = `无法到达 ${baseUrl}（网络不可达 ${code}）。请确认两台电脑处于同一局域网或组网环境中。`;
+  } else if (code === "ENOTFOUND" || code === "EAI_AGAIN") {
+    message = `无法解析远端地址 ${baseUrl}（${code}）。请检查域名或网络连接是否正常。`;
+  } else if (code === "ECONNRESET" || code === "UND_ERR_SOCKET") {
+    message = `与 ${baseUrl} 的连接被意外断开（${code}）。`;
+  } else {
+    const detail = [code, cause?.message || err?.message].filter(Boolean).join(": ");
+    message = `无法连接到 ${baseUrl}（${detail || "网络请求失败"}）。`;
+  }
+
+  if (hostname && isLikelyVirtualOrLocalOnlyHost(hostname)) {
+    message += ` 提示：${hostname} 可能是 Docker / WSL / 虚拟机或代理的虚拟网卡地址，无法跨电脑直连；请在主机端「局域网/组网直连地址」中改选真实局域网 IP（如 192.168.x.x / 10.x.x.x）或使用公网隧道。`;
+  }
+
+  const wrapped = new Error(message);
+  wrapped.statusCode = 502;
+  wrapped.code = code || "REMOTE_NETWORK_ERROR";
+  return wrapped;
 }
 
 function timingSafeTokenMatch(expected, actual) {
@@ -108,8 +258,14 @@ export function createRemoteController(ctx) {
   function buildHostStatus() {
     const active = Boolean(remoteServer && token && Date.now() <= expiresAt);
     const tStatus = tunnel.getStatus();
-    const lanIps = lanEnabled && remotePort ? getLanIpv4Addresses() : [];
-    const lanUrls = remotePort ? lanIps.map((ip) => `http://${ip}:${remotePort}`) : [];
+    const lanEntries = lanEnabled && remotePort ? rankLanIpv4Interfaces() : [];
+    const lanAddresses = remotePort
+      ? lanEntries.map((item) => ({
+          ...item,
+          url: `http://${item.ip}:${remotePort}`,
+        }))
+      : [];
+    const lanUrls = lanAddresses.map((item) => item.url);
     const primaryUrl = tStatus.publicUrl || lanUrls[0] || (remotePort ? `http://127.0.0.1:${remotePort}` : "");
 
     return {
@@ -120,6 +276,7 @@ export function createRemoteController(ctx) {
       expiresAt: active ? new Date(expiresAt).toISOString() : null,
       remainingSeconds: active ? Math.max(0, Math.floor((expiresAt - Date.now()) / 1000)) : 0,
       lanUrls,
+      lanAddresses,
       localUrl: remotePort ? `http://127.0.0.1:${remotePort}` : null,
       tunnel: tStatus,
       connectionString: active && primaryUrl ? `${primaryUrl}|${token}` : null,
@@ -354,10 +511,20 @@ export function createRemoteController(ctx) {
       "X-Agy-Token": remoteToken,
       ...(options.headers || {}),
     };
-    const resp = await fetch(`${baseUrl}${endpoint}`, {
-      ...options,
-      headers,
-    });
+    const { timeoutMs, ...fetchOptions } = options;
+    if (timeoutMs && !fetchOptions.signal && typeof AbortSignal?.timeout === "function") {
+      fetchOptions.signal = AbortSignal.timeout(timeoutMs);
+    }
+
+    let resp;
+    try {
+      resp = await fetch(`${baseUrl}${endpoint}`, {
+        ...fetchOptions,
+        headers,
+      });
+    } catch (err) {
+      throw formatRemoteFetchError(err, baseUrl);
+    }
     if (!resp.ok) {
       let errMsg = `远端请求失败 (${resp.status})`;
       let errCode = "REMOTE_ERROR";
@@ -720,15 +887,30 @@ export function createRemoteController(ctx) {
         // Client mode: connect and compare diffs
         if (method === "POST" && pathname === "/api/remote/client/connect") {
           const body = await readJsonBody(req);
-          const baseUrl = normalizeRemoteBaseUrl(body.url);
-          const remoteToken = String(body.token || "").trim();
-          if (!baseUrl || !remoteToken) {
+          let rawUrl = String(body.url || "").trim();
+          let remoteToken = String(body.token || "").trim();
+          const pipeIdx = rawUrl.indexOf("|");
+          if (pipeIdx > 0) {
+            if (!remoteToken) {
+              remoteToken = rawUrl.slice(pipeIdx + 1).trim();
+            }
+            rawUrl = rawUrl.slice(0, pipeIdx).trim();
+          }
+          const baseUrl = normalizeRemoteBaseUrl(rawUrl);
+          if (!rawUrl || !remoteToken) {
             sendJson(res, 400, { error: "请提供远端地址和配对令牌" });
+            return true;
+          }
+          try {
+            new URL(baseUrl);
+          } catch {
+            sendJson(res, 400, { error: "远端地址格式无效，请检查是否填写了完整的 http(s)://IP:端口" });
             return true;
           }
 
           const resp = await remoteFetch(baseUrl, remoteToken, "/api/remote/peer/manifest", {
             method: "GET",
+            timeoutMs: 15000,
           });
           const manifest = await resp.json();
 
