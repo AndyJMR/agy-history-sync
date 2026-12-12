@@ -326,7 +326,7 @@ function renderClientTab(body, helpers) {
   }
 }
 
-export function bindSelectionControls({ checkboxes, masterCheckbox }) {
+export function bindSelectionControls({ checkboxes, masterCheckbox, actionBtn }) {
   const list = Array.from(checkboxes || []);
 
   const syncState = () => {
@@ -342,6 +342,9 @@ export function bindSelectionControls({ checkboxes, masterCheckbox }) {
       masterCheckbox.disabled = total === 0;
       masterCheckbox.checked = allSelected;
       masterCheckbox.indeterminate = someSelected;
+    }
+    if (actionBtn) {
+      actionBtn.disabled = selected === 0;
     }
     return { selected, total, allSelected, someSelected };
   };
@@ -375,7 +378,7 @@ function renderRemoteDiff(target, helpers) {
   const pullCandidates = [
     ...diff.onlySource.map((x) => ({
       ...x,
-      defaultChecked: true,
+      defaultChecked: false,
       badge: `<span class="tag tag-new">${escapeHtml(t("tagOnlyRemote"))}</span>`,
     })),
     ...diff.sourceNewer.map((x) => ({
@@ -387,7 +390,7 @@ function renderRemoteDiff(target, helpers) {
   const pushCandidates = [
     ...diff.onlyLocal.map((x) => ({
       ...x,
-      defaultChecked: true,
+      defaultChecked: false,
       badge: `<span class="tag tag-info">${escapeHtml(t("tagOnlyLocal"))}</span>`,
     })),
     ...diff.localNewer.map((x) => ({
@@ -422,7 +425,7 @@ function renderRemoteDiff(target, helpers) {
         <div>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
             <b>${escapeHtml(t("pullSectionTitle"))}</b>
-            <button class="btn btn-primary btn-sm" id="btn-do-pull" ${pullCandidates.length === 0 ? "disabled" : ""}>${escapeHtml(t("btnPullSelected"))}</button>
+            <button class="btn btn-primary btn-sm" id="btn-do-pull" disabled>${escapeHtml(t("btnPullSelected"))}</button>
           </div>
           <div class="table-wrap" style="max-height:280px;overflow-y:auto">
             <table>
@@ -466,7 +469,7 @@ function renderRemoteDiff(target, helpers) {
         <div>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
             <b>${escapeHtml(t("pushSectionTitle"))}</b>
-            <button class="btn btn-success btn-sm" id="btn-do-push" ${pushCandidates.length === 0 ? "disabled" : ""}>${escapeHtml(t("btnPushSelected"))}</button>
+            <button class="btn btn-success btn-sm" id="btn-do-push" disabled>${escapeHtml(t("btnPushSelected"))}</button>
           </div>
           <div class="table-wrap" style="max-height:280px;overflow-y:auto">
             <table>
@@ -518,11 +521,13 @@ function renderRemoteDiff(target, helpers) {
   bindSelectionControls({
     checkboxes: target.querySelectorAll(".rem-pull-chk"),
     masterCheckbox: target.querySelector("#rem-pull-chk-all"),
+    actionBtn: target.querySelector("#btn-do-pull"),
   });
 
   bindSelectionControls({
     checkboxes: target.querySelectorAll(".rem-push-chk"),
     masterCheckbox: target.querySelector("#rem-push-chk-all"),
+    actionBtn: target.querySelector("#btn-do-push"),
   });
 
   const startSync = async (direction) => {

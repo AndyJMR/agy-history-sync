@@ -324,21 +324,30 @@ test("远程同步：双端口隔离、无效 Token 拦截、多批次拉取（�
   }
 });
 
-test("远程同步列表选择控制：表头复选框支持全选/取消全选、半选联动及空列表禁用", () => {
+test("远程同步列表选择控制：表头复选框与同步按钮联动（未选置灰、选中可用、半选及空列表）", () => {
   assert.ok(MESSAGES.en.chkAllTitle, "missing en i18n key: chkAllTitle");
   assert.ok(MESSAGES.zh.chkAllTitle, "missing zh i18n key: chkAllTitle");
 
-  // 1) Mixed initial selection (2 checked, 1 unchecked) -> indeterminate
-  const checkboxes = [{ checked: true }, { checked: true }, { checked: false }];
-  const masterCheckbox = { checked: false, indeterminate: false, disabled: false };
+  // 1) Initial all unchecked -> master unchecked, actionBtn disabled
+  const checkboxes = [{ checked: false }, { checked: false }, { checked: false }];
+  const masterCheckbox = { checked: true, indeterminate: true, disabled: false };
+  const actionBtn = { disabled: false };
 
-  bindSelectionControls({ checkboxes, masterCheckbox });
+  bindSelectionControls({ checkboxes, masterCheckbox, actionBtn });
 
   assert.equal(masterCheckbox.checked, false);
-  assert.equal(masterCheckbox.indeterminate, true);
+  assert.equal(masterCheckbox.indeterminate, false);
   assert.equal(masterCheckbox.disabled, false);
+  assert.equal(actionBtn.disabled, true);
 
-  // 2) Master checkbox checked -> all checked
+  // 2) Check 1 item -> indeterminate, actionBtn enabled
+  checkboxes[0].checked = true;
+  checkboxes[0].onchange();
+  assert.equal(masterCheckbox.checked, false);
+  assert.equal(masterCheckbox.indeterminate, true);
+  assert.equal(actionBtn.disabled, false);
+
+  // 3) Master checkbox checked -> all checked, actionBtn enabled
   masterCheckbox.checked = true;
   masterCheckbox.onchange();
   assert.deepEqual(
@@ -347,14 +356,9 @@ test("远程同步列表选择控制：表头复选框支持全选/取消全选�
   );
   assert.equal(masterCheckbox.checked, true);
   assert.equal(masterCheckbox.indeterminate, false);
+  assert.equal(actionBtn.disabled, false);
 
-  // 3) Individual checkbox unchecked -> indeterminate
-  checkboxes[0].checked = false;
-  checkboxes[0].onchange();
-  assert.equal(masterCheckbox.checked, false);
-  assert.equal(masterCheckbox.indeterminate, true);
-
-  // 4) Master checkbox unchecked -> all unchecked
+  // 4) Master checkbox unchecked -> all unchecked, actionBtn disabled
   masterCheckbox.checked = false;
   masterCheckbox.onchange();
   assert.deepEqual(
@@ -363,20 +367,24 @@ test("远程同步列表选择控制：表头复选框支持全选/取消全选�
   );
   assert.equal(masterCheckbox.checked, false);
   assert.equal(masterCheckbox.indeterminate, false);
+  assert.equal(actionBtn.disabled, true);
 
-  // 5) Checking all items individually -> master checked
+  // 5) Checking all items individually -> master checked, actionBtn enabled
   for (const chk of checkboxes) {
     chk.checked = true;
     chk.onchange();
   }
   assert.equal(masterCheckbox.checked, true);
   assert.equal(masterCheckbox.indeterminate, false);
+  assert.equal(actionBtn.disabled, false);
 
-  // 6) Empty list disables master checkbox cleanly
+  // 6) Empty list disables master checkbox and actionBtn cleanly
   const emptyMaster = { checked: true, indeterminate: true, disabled: false };
-  bindSelectionControls({ checkboxes: [], masterCheckbox: emptyMaster });
+  const emptyAction = { disabled: false };
+  bindSelectionControls({ checkboxes: [], masterCheckbox: emptyMaster, actionBtn: emptyAction });
 
   assert.equal(emptyMaster.disabled, true);
   assert.equal(emptyMaster.checked, false);
   assert.equal(emptyMaster.indeterminate, false);
+  assert.equal(emptyAction.disabled, true);
 });

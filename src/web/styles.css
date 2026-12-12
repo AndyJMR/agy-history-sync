@@ -392,6 +392,14 @@ html, body {
   background: #059669;
 }
 
+#btn-do-pull:disabled,
+#btn-do-push:disabled {
+  background: var(--bg-subtle);
+  border-color: var(--border);
+  color: var(--text-muted);
+  opacity: 0.75;
+}
+
 .btn-danger {
   background: var(--danger-bg);
   border-color: var(--danger-border);
