@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { createSandboxEnv, seedConversation } from "./helpers/sandbox.mjs";
 import { createAppServer } from "../src/server/index.mjs";
@@ -9,6 +10,7 @@ import {
   formatRemoteFetchError,
   rankLanIpv4Interfaces,
 } from "../src/server/routes-remote.mjs";
+import { findCloudflaredBinary } from "../src/server/tunnel.mjs";
 import { listConversations } from "../src/core/db.mjs";
 
 async function jsonReq(baseUrl, endpoint, method = "GET", body = null) {
@@ -74,6 +76,40 @@ test("远端网络错误诊断：展开 fetch failed 底层 cause 并提示 172.
   assert.match(formatted.message, /ETIMEDOUT/);
   assert.match(formatted.message, /172\.18\.0\.1/);
   assert.match(formatted.message, /Docker|WSL|虚拟网卡/);
+});
+
+test("cloudflared 二进制探测：支持官方 Release 命名（如 cloudflared-windows-amd64.exe）并排除归档文件", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy_cf_test_"));
+  try {
+    const winRelease = path.join(tmpDir, "cloudflared-windows-amd64.exe");
+    fs.writeFileSync(winRelease, "stub");
+    assert.equal(
+      findCloudflaredBinary({ searchDirs: [tmpDir], platform: "win32", arch: "x64", skipPathLookup: true }),
+      winRelease
+    );
+
+    const winExact = path.join(tmpDir, "cloudflared.exe");
+    fs.writeFileSync(winExact, "stub");
+    assert.equal(
+      findCloudflaredBinary({ searchDirs: [tmpDir], platform: "win32", arch: "x64", skipPathLookup: true }),
+      winExact
+    );
+
+    fs.writeFileSync(path.join(tmpDir, "cloudflared-darwin-arm64.tgz"), "archive");
+    assert.equal(
+      findCloudflaredBinary({ searchDirs: [tmpDir], platform: "darwin", arch: "arm64", skipPathLookup: true }),
+      null
+    );
+
+    const macRelease = path.join(tmpDir, "cloudflared-darwin-arm64");
+    fs.writeFileSync(macRelease, "stub");
+    assert.equal(
+      findCloudflaredBinary({ searchDirs: [tmpDir], platform: "darwin", arch: "arm64", skipPathLookup: true }),
+      macRelease
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test("远程同步：双端口隔离、无效 Token 拦截、多批次拉取（含大单会话按文件分片）与推送合并", async () => {

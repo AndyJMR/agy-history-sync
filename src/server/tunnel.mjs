@@ -6,22 +6,86 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 
-export function findCloudflaredBinary() {
-  const exeName = process.platform === "win32" ? "cloudflared.exe" : "cloudflared";
-  const localCandidates = [
-    path.join(REPO_ROOT, exeName),
-    path.join(REPO_ROOT, "bin", exeName),
-    path.join(process.cwd(), exeName),
-  ];
-  for (const p of localCandidates) {
-    if (fs.existsSync(p)) return p;
+function mapNodeArchToCloudflaredArch(arch) {
+  if (arch === "x64") return "amd64";
+  if (arch === "ia32") return "386";
+  return arch;
+}
+
+function isRegularFile(filePath) {
+  try {
+    return fs.statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function findCloudflaredInDir(dir, platform, arch) {
+  const cfArch = mapNodeArchToCloudflaredArch(arch);
+  const exactCandidates =
+    platform === "win32"
+      ? [
+          "cloudflared.exe",
+          `cloudflared-windows-${cfArch}.exe`,
+          "cloudflared-windows-amd64.exe",
+          "cloudflared-windows-386.exe",
+          "cloudflared-windows-arm64.exe",
+        ]
+      : platform === "darwin"
+        ? ["cloudflared", `cloudflared-darwin-${cfArch}`, "cloudflared-darwin-arm64", "cloudflared-darwin-amd64"]
+        : ["cloudflared", `cloudflared-linux-${cfArch}`, "cloudflared-linux-amd64", "cloudflared-linux-arm64"];
+
+  for (const name of new Set(exactCandidates)) {
+    const full = path.join(dir, name);
+    if (isRegularFile(full)) return full;
   }
 
+  let entries;
   try {
-    const cmd = process.platform === "win32" ? "where cloudflared" : "which cloudflared";
+    entries = fs.readdirSync(dir);
+  } catch {
+    return null;
+  }
+
+  const pattern =
+    platform === "win32"
+      ? /^cloudflared[-_].+\.exe$/i
+      : platform === "darwin"
+        ? /^cloudflared[-_]darwin[-_][a-z0-9_.-]+$/i
+        : /^cloudflared[-_]linux[-_][a-z0-9_.-]+$/i;
+  const archiveExt = /\.(zip|tgz|tar\.gz|gz|msi|pkg|deb|rpm|sha256|txt|md)$/i;
+
+  for (const entry of entries.sort()) {
+    if (!pattern.test(entry)) continue;
+    if (platform !== "win32" && archiveExt.test(entry)) continue;
+    const full = path.join(dir, entry);
+    if (isRegularFile(full)) return full;
+  }
+  return null;
+}
+
+export function findCloudflaredBinary(options = {}) {
+  const platform = options.platform || process.platform;
+  const arch = options.arch || process.arch;
+  const searchDirs = options.searchDirs || [
+    REPO_ROOT,
+    path.join(REPO_ROOT, "bin"),
+    process.cwd(),
+    path.join(process.cwd(), "bin"),
+  ];
+
+  for (const dir of new Set(searchDirs.filter(Boolean))) {
+    const found = findCloudflaredInDir(dir, platform, arch);
+    if (found) return found;
+  }
+
+  if (options.skipPathLookup) return null;
+
+  try {
+    const cmd = platform === "win32" ? "where cloudflared" : "which cloudflared";
     const out = execSync(cmd, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     const first = out.split(/\r?\n/)[0]?.trim();
-    if (first && fs.existsSync(first)) return first;
+    if (first && isRegularFile(first)) return first;
   } catch {
     // not in PATH
   }
